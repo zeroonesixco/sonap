@@ -1,0 +1,1162 @@
+// ==UserScript==
+// @name         sonap
+// @namespace    https://zeroonesix.co
+// @version      1.0.0
+// @description  Dark mode and custom login screens for the PAN-OS web UI. Unofficial.
+// @author       Zero One Six
+// @license      MIT
+// @homepageURL  https://github.com/zeroonesixco/sonap
+// @supportURL   https://github.com/zeroonesixco/sonap/issues
+// @updateURL    https://raw.githubusercontent.com/zeroonesixco/sonap/main/sonap.user.js
+// @downloadURL  https://raw.githubusercontent.com/zeroonesixco/sonap/main/sonap.user.js
+// @match        https://*/*
+// @run-at       document-start
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @grant        GM_xmlhttpRequest
+// @connect      *
+// @inject-into  content
+// @sandbox      DOM
+// ==/UserScript==
+//
+// Runs on every https page but does nothing unless the page fingerprints as a
+// PAN-OS management UI (login page or main app). Per-site off switch is in the
+// Violentmonkey menu. For belt and suspenders, narrow @match to your mgmt hosts:
+//   // @match https://10.0.0.1/*
+//   // @match https://fw01.example.com/*
+
+(function () {
+  'use strict';
+
+  // =============================================================
+  //  Settings
+  // =============================================================
+  const PRESETS = {
+    classic:  { label: 'Classic (no restyle)' },
+    midnight: { label: 'Midnight',      bg: '#1e2329', bg2: '#0f1216', card: '#1b2027', cardAlpha: 1,    text: '#e6e6e6', accent: '#4ea1ff', logo: 'mono',  scan: false, mono: false },
+    graphite: { label: 'Graphite',      bg: '#2b2d31', bg2: '#1a1b1e', card: '#232428', cardAlpha: 1,    text: '#f2f3f5', accent: '#f0883e', logo: 'mono',  scan: false, mono: false },
+    nord:     { label: 'Nord',          bg: '#2e3440', bg2: '#242933', card: '#3b4252', cardAlpha: 1,    text: '#eceff4', accent: '#88c0d0', logo: 'mono',  scan: false, mono: false },
+    solar:    { label: 'Solarized',     bg: '#002b36', bg2: '#001e26', card: '#073642', cardAlpha: 1,    text: '#eee8d5', accent: '#b58900', logo: 'mono',  scan: false, mono: false },
+    glass:    { label: 'Frosted Glass', bg: '#1f1c2c', bg2: '#5b5694', card: '#ffffff', cardAlpha: 0.12, text: '#ffffff', accent: '#c3b8ff', logo: 'mono',  scan: false, mono: false },
+    amber:    { label: 'Amber CRT',     bg: '#0a0700', bg2: '',        card: '#120d02', cardAlpha: 1,    text: '#ffb000', accent: '#ffb000', logo: 'mono',  scan: true,  mono: true  },
+    phosphor: { label: 'Green CRT',     bg: '#000a02', bg2: '',        card: '#021205', cardAlpha: 1,    text: '#33ff66', accent: '#33ff66', logo: 'mono',  scan: true,  mono: true  },
+    daylight: { label: 'Daylight',      bg: '#e9edf2', bg2: '#cfd8e3', card: '#ffffff', cardAlpha: 1,    text: '#1d232b', accent: '#0b65c2', logo: 'native', scan: false, mono: false }
+  };
+  const ENVS = {
+    none:    { label: '',            color: '' },
+    prod:    { label: 'PRODUCTION',  color: '#d64545' },
+    staging: { label: 'STAGING',     color: '#e0a020' },
+    lab:     { label: 'LAB',         color: '#2fa36b' },
+    dev:     { label: 'DEV',         color: '#3b82f6' },
+    dr:      { label: 'DR',          color: '#8b6cff' }
+  };
+  const DEFAULTS = {
+    global: { mode: 'auto', intensity: 0.92, symbols: true, stripe: true, keys: false },
+    theme: Object.assign({ preset: 'midnight' }, PRESETS.midnight),
+    hosts: {},
+    // Custom logo lives outside the theme so switching presets doesnt wipe it.
+    // mode: '' (follow preset logo style) | 'z16' (built-in Zero One Six wordmark) | 'neon' (built-in Hackedy Hack neon) | 'any' (built-in Any Any Any chrome) | 'text' | 'image'
+    logo: { mode: '', text: '{name}', size: 30, accent: false, img: '', src: '' },
+    // Login banner typewriter effect. cps = characters per second.
+    banner: { type: false, cps: 40, caret: true },
+    ui: { open: {} } // which settings sections are expanded
+  };
+  delete DEFAULTS.theme.label;
+  const LOGO_MAX_BYTES = 256 * 1024;
+  const LOGO_MAX_W = 600, LOGO_MAX_H = 200;
+
+  // Built-in Zero One Six wordmark. Plain vector outlines, no font or network needed.
+  // Drawn inline and filled from loginCss, so it follows the theme colors. To swap in your own mark, replace viewBox and d.
+  const Z16_MARK = {
+    label: 'Zero One Six',
+    viewBox: '186 102 1449 134',
+    transform: 'translate(0 342) scale(.1 -.1)',
+    d: 'M1874 2365c-3-11-4-65-2-120l3-100 473 4 472 4 0-12c0-14-28-38-170-152-58-46-107-86-110-89-3-3-27-23-55-45-27-22-57-46-66-55-9-8-38-33-64-55-27-22-68-56-90-75-23-19-63-53-90-75-26-22-83-70-126-107-43-36-98-81-123-99-26-18-46-37-46-43-1-6-3-63-6-126l-5-115 13-16 13-15 120 7c66 4 350 5 631 2l511-6 8 12c9 16 7 223-4 234-4 4-212 3-461-3l-455-9-8 8-9 9 8 15c5 9 37 37 71 64 142 111 194 153 313 252 69 57 141 118 161 135 19 17 57 49 83 71 26 21 58 48 70 60 13 11 71 60 130 109l107 90-3 128-3 129-643 2-643 2-5-20zM3374 2378c-7-11-6-1277 1-1288l6-10 584 0 583 0 6 16c3 9 6 60 6 114l0 98-12 9-13 10-450-6c-247-4-458-3-467 1l-16 8-4 132-3 133 12 11 12 10 376-4 375-5 1 19c3 71 1 215-4 220-3 3-176 5-385 4-209 0-382 3-385 7-2 4-1 71 2 148l6 140 465 0c256 0 471 4 478 8l12 8 0 102c0 56-4 107-8 112l-7 10-583 0c-321 0-586-3-588-7zM4749 2379l-9-5-1-638-1-638 8-8c5-4 55-10 112-12l102-5 11 13 11 14-3 212-4 213 210 2c116 2 215 0 221-5 6-4 48-52 93-107 45-55 93-111 105-125 12-14 43-52 68-85 26-33 59-74 75-91l29-31 120-5 119-6 13 10c6 6 12 23 12 38l0 28-27 34c-16 18-37 42-49 53-12 11-52 56-90 100-38 44-87 100-109 124-22 23-40 50-40 59l0 17 26-3c15-1 54 4 88 12l62 14 35 27c19 15 47 45 62 68l27 40 3 238 3 237-11 43-12 42-53 52-53 52-43 11-44 12-528 3c-291 1-533-1-538-4zm1046-253l13-21 0-155c0-85-4-163-9-172l-10-18-403 0-404 0-6 16c-3 9-6 91-6 183l0 167 11 11 10 10 396 0 395 0 13-21zM6830 2380l-425-5-50-26-50-27-37-53-37-54-1-477 0-477 21-41c12-22 42-58 67-79l45-39 55-11 55-11 404 0 404 0 47 12c75 18 138 72 172 147l20 44 0 450 0 451-22 45c-12 24-38 61-58 81l-37 37-64 22c-34 11-68 20-73 19-6-1-202-5-436-8zm445-645l0-410-401-3-402-2-6 15c-8 21-9 776-1 798l7 17 402-2 401-3 0-410zM8479 2378c-68-14-89-20-89-28 0-4-11-12-25-18-14-6-41-36-60-66l-35-55 0-475 0-475 21-41c12-22 42-58 67-79l45-39 55-11 55-11 406 0 406 1 48 12 47 13 46 38 45 38 25 55 24 55 0 437 0 436-17 49-18 50-46 46-45 45-50 13-49 13-411 2c-226 1-427-1-445-5zm836-643l0-410-399-3-400-2-8 12c-4 7-8 189-8 404l0 390 12 12 12 12 396-2 395-3 0-410zM9766 2383c-4-4-4-131-1-283 3-151 2-437-3-635l-8-360 12-14 12-13 99-1c55 0 105 3 112 8l13 7-6 242c-3 132-9 343-12 469l-6 227 14 0c17 0 53-39 123-130 27-36 59-76 71-90 12-14 93-110 180-215 219-263 306-368 322-384 8-8 32-38 54-68 48-64 52-65 196-61l114 3 0 640c0 352 0 646-1 653l-1 12-115 0-116 0-4-12c-2-7-1-213 3-458 4-245 4-455 0-468l-8-23-10 6c-5 3-37 41-70 83-86 111-127 162-164 207-19 22-71 85-117 140-45 55-85 102-89 105-3 3-24 28-46 55-21 28-49 61-61 75-33 39-92 110-157 189-33 40-69 79-80 87l-20 14-112 0c-61 0-114-3-118-7zM11273 2383c-5-2-8-294-7-650l1-648 579-5 579-5 16 13 17 13 0 104 0 104-17 14-16 14-100-8c-55-4-261-8-459-9l-359-2-8 14c-5 7-9 73-9 146l0 132 13 2c6 0 181 2 387 2l375 1 3 109 3 109-9 9-10 10-378 1-379 2-3 134-3 133 13 16 13 15 460-6c254-3 465-3 471 1l10 7 2 107 2 107-13 8c-10 7-1154 12-1174 6zM13364 2371c-59-16-116-60-152-115l-27-41 0-221 0-222 18-19c9-11 17-24 17-30 0-19 82-78 133-96l52-18 405 2c223 1 411 1 418 0l13-1-3-142-3-143-399-3-399-2-12 17-13 17 5 33 6 33-14 4c-8 2-60 7-117 9l-103 5-9-22-8-23 8-76 9-76 18-28c41-65 94-104 165-121l47-12 414 0 414 0 34 11c85 26 138 73 171 148l20 46-1 180-2 180-12 35c-18 54-64 108-121 140l-51 30-431 0-432 0-6 16c-3 9-6 67-6 130l0 115 10 20 11 19 392 0 393 0 12-12 12-12 0-48 0-49 118 3 117 3 3 59 3 60-21 55c-31 83-83 134-163 160l-37 13-424 1-423 2-49-14zM14655 2380c-4-6-6-297-6-647l0-636 9-9c12-12 201-13 213-1l9 9-2 645-3 644-107 3-106 3-7-11zM15041 2372c-18-34 34-123 115-197 6-5 33-37 60-70 83-102 226-268 271-315 54-57 54-55-15-131-32-35-116-131-186-214-71-82-151-176-180-209-28-32-57-72-64-88l-13-30 16-25 17-25 30 6c17 3 68 6 114 6l83 0 28 28c15 15 52 58 82 96 51 66 63 80 111 136 12 14 43 52 68 85 26 33 51 65 57 72 5 7 16 19 23 28 20 24 37 18 68-22 15-21 31-40 34-43 3-3 21-25 40-50 19-25 48-61 65-80 29-35 44-53 153-186l50-61 122-7 122-7 14 12c8 6 14 25 14 41l0 29-77 87c-43 48-101 114-129 147-147 171-193 224-236 270-26 27-50 58-54 68l-6 18 59 66c32 37 69 79 82 93 13 14 39 45 59 70 20 25 41 50 47 55 5 6 53 60 105 120 52 61 107 123 123 140l28 30-3 35-3 35-128 3-127 3-18-18c-18-18-145-172-232-283-25-31-65-82-89-112l-45-56-17 7c-9 3-43 40-75 81-65 83-91 115-115 139-8 9-30 36-49 61-34 45-81 101-127 153l-25 27-118 0-119 0-10-18z'
+  };
+
+  // Built-in neon wordmark. Keeps its own colors in every theme. Outline is stored once and drawn
+  // twice (soft backdrop + gradient text). The glow spills past the viewBox on purpose.
+  const NEON_D = 'M0 50.55L0 14.55L4.05 14.55L4.05 30.5L32.8 30.5L32.8 14.55L36.9 14.55L36.9 50.55L32.8 50.55L32.8 34.6L4.05 34.6L4.05 50.55L0 50.55ZM42.6 50.55L42.6 20.55Q42.6 18.9 43.4 17.52Q44.2 16.15 45.58 15.35Q46.95 14.55 48.6 14.55L72.6 14.55Q74.25 14.55 75.63 15.35Q77 16.15 77.8 17.52Q78.6 18.9 78.6 20.55L78.6 50.55L74.55 50.55L74.55 37.4L46.65 37.4L46.65 50.55L42.6 50.55L42.6 50.55M46.65 33.35L74.55 33.35L74.55 20.55Q74.55 19.75 73.97 19.17Q73.4 18.6 72.6 18.6L48.6 18.6Q47.8 18.6 47.23 19.17Q46.65 19.75 46.65 20.55L46.65 33.35L46.65 33.35ZM90.3 50.55Q88.65 50.55 87.28 49.75Q85.9 48.95 85.1 47.57Q84.3 46.2 84.3 44.55L84.3 20.55Q84.3 18.9 85.1 17.52Q85.9 16.15 87.28 15.35Q88.65 14.55 90.3 14.55L120.2 14.55L120.2 18.6L90.3 18.6Q89.5 18.6 88.92 19.17Q88.35 19.75 88.35 20.55L88.35 44.55Q88.35 45.35 88.92 45.92Q89.5 46.5 90.3 46.5L120.2 46.5L120.2 50.55L90.3 50.55ZM125.45 50.55L125.45 14.55L129.55 14.55L129.55 30.5L141.15 30.5L154.55 14.55L159.75 14.55L159.75 14.6L144.7 32.55L159.8 50.5L159.8 50.55L154.55 50.55L141.15 34.6L129.55 34.6L129.55 50.55L125.45 50.55ZM165.35 50.55L165.35 14.55L198.2 14.55L198.2 18.6L169.4 18.6L169.4 30.5L192.55 30.5L192.55 34.6L169.4 34.6L169.4 46.5L198.2 46.5L198.2 50.55L165.35 50.55ZM203.65 50.55L203.65 14.55L233.65 14.55Q235.3 14.55 236.68 15.35Q238.05 16.15 238.85 17.52Q239.65 18.9 239.65 20.55L239.65 44.55Q239.65 46.2 238.85 47.57Q238.05 48.95 236.68 49.75Q235.3 50.55 233.65 50.55L203.65 50.55M209.65 46.5L233.65 46.5Q234.45 46.5 235.03 45.92Q235.6 45.35 235.6 44.55L235.6 20.55Q235.6 19.75 235.03 19.17Q234.45 18.6 233.65 18.6L209.65 18.6Q208.85 18.6 208.28 19.17Q207.7 19.75 207.7 20.55L207.7 44.55Q207.7 45.35 208.28 45.92Q208.85 46.5 209.65 46.5ZM260.6 50.55L260.6 50.55L260.6 37L244.05 14.55L248.7 14.55L262.65 32.15L276.45 14.55L281.2 14.55L264.65 37L264.65 50.55L260.6 50.55ZM299.2 50.55L299.2 14.55L303.25 14.55L303.25 30.5L332 30.5L332 14.55L336.1 14.55L336.1 50.55L332 50.55L332 34.6L303.25 34.6L303.25 50.55L299.2 50.55ZM341.8 50.55L341.8 20.55Q341.8 18.9 342.6 17.52Q343.4 16.15 344.78 15.35Q346.15 14.55 347.8 14.55L371.8 14.55Q373.45 14.55 374.83 15.35Q376.2 16.15 377 17.52Q377.8 18.9 377.8 20.55L377.8 50.55L373.75 50.55L373.75 37.4L345.85 37.4L345.85 50.55L341.8 50.55L341.8 50.55M345.85 33.35L373.75 33.35L373.75 20.55Q373.75 19.75 373.18 19.17Q372.6 18.6 371.8 18.6L347.8 18.6Q347 18.6 346.43 19.17Q345.85 19.75 345.85 20.55L345.85 33.35L345.85 33.35ZM389.5 50.55Q387.85 50.55 386.48 49.75Q385.1 48.95 384.3 47.57Q383.5 46.2 383.5 44.55L383.5 20.55Q383.5 18.9 384.3 17.52Q385.1 16.15 386.48 15.35Q387.85 14.55 389.5 14.55L419.4 14.55L419.4 18.6L389.5 18.6Q388.7 18.6 388.13 19.17Q387.55 19.75 387.55 20.55L387.55 44.55Q387.55 45.35 388.13 45.92Q388.7 46.5 389.5 46.5L419.4 46.5L419.4 50.55L389.5 50.55ZM424.65 50.55L424.65 14.55L428.75 14.55L428.75 30.5L440.35 30.5L453.75 14.55L458.95 14.55L458.95 14.6L443.9 32.55L459 50.5L459 50.55L453.75 50.55L440.35 34.6L428.75 34.6L428.75 50.55L424.65 50.55Z';
+  const NEON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" class="z16-art" viewBox="-6 8 471 49" role="img" aria-label="Hackedy Hack">
+    <defs>
+      <linearGradient id="z16-neon-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#00f0ff"/><stop offset=".5" stop-color="#ff007f"/><stop offset="1" stop-color="#ffee00"/></linearGradient>
+      <filter id="z16-neon-glow" x="-36" y="-21.45" width="531" height="108" filterUnits="userSpaceOnUse">
+        <feGaussianBlur stdDeviation="3" result="b1"/><feGaussianBlur stdDeviation="12" result="b2"/>
+        <feMerge><feMergeNode in="b2"/><feMergeNode in="b1"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <filter id="z16-neon-back" x="-60" y="-45.45" width="579" height="156" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="20"/></filter>
+    </defs>
+    <path d="${NEON_D}" fill="#00f0ff" stroke="#00f0ff" stroke-width="2" opacity=".8" filter="url(#z16-neon-back)"/>
+    <path d="${NEON_D}" fill="url(#z16-neon-grad)" stroke="#ff007f" stroke-width="2" filter="url(#z16-neon-glow)"/>
+  </svg>`;
+
+  // Built-in chrome wordmark, for the rule nobody admits to writting. One "ANY" outline, drawn three times.
+  const ANY_D = 'M0 50.55L0 20.55Q0 18.9 .8 17.52Q1.6 16.15 2.97 15.35Q4.35 14.55 6 14.55L30 14.55Q31.65 14.55 33.03 15.35Q34.4 16.15 35.2 17.52Q36 18.9 36 20.55L36 50.55L31.95 50.55L31.95 37.4L4.05 37.4L4.05 50.55L0 50.55M4.05 33.35L31.95 33.35L31.95 20.55Q31.95 19.75 31.38 19.17Q30.8 18.6 30 18.6L6 18.6Q5.2 18.6 4.63 19.17Q4.05 19.75 4.05 20.55L4.05 33.35ZM41.7 50.55L41.7 14.55L47.25 14.55L73.65 45.95L73.65 14.55L77.7 14.55L77.7 50.55L72.15 50.55L45.75 19.15L45.75 50.55L41.7 50.55ZM98.65 50.55L98.65 37L82.1 14.55L86.75 14.55L100.7 32.15L114.5 14.55L119.25 14.55L102.7 37L102.7 50.55L98.65 50.55Z';
+  const ANY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" class="z16-art" viewBox="-4 11 402 43" role="img" aria-label="Any Any Any">
+    <defs>
+      <linearGradient id="z16-any-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2980b9"/><stop offset=".48" stop-color="#fff"/><stop offset=".5" stop-color="#000"/><stop offset=".52" stop-color="#e67e22"/><stop offset="1" stop-color="#f1c40f"/></linearGradient>
+      <filter id="z16-any-bevel" x="-12" y="2" width="422" height="70" filterUnits="userSpaceOnUse"><feDropShadow dx="2" dy="4" stdDeviation="3" flood-color="#000" flood-opacity=".8"/></filter>
+    </defs>
+    <g fill="url(#z16-any-grad)" stroke="#fff" stroke-width="1.5" filter="url(#z16-any-bevel)">
+      ${[0, 137.3, 274.6].map((x) => `<path transform="translate(${x} 0)" d="${ANY_D}"/>`).join('')}
+    </g>
+  </svg>`;
+
+  // Full-color built-ins, keyed by logo mode. These ignore the theme colors.
+  const ART = { neon: NEON_SVG, any: ANY_SVG };
+
+  const HOST = location.host;
+
+  // Stored and imported settings all pass through these before anything uses them. Values end up in
+  // stylesheets on a login page, so each field is checked against what the panel itself can produce.
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const oneOf = (v, list, d) => (list.includes(v) ? v : d);
+  const str = (v, d) => (typeof v === 'string' ? v : d);
+  const clamp = (v, lo, hi, d) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  function hex(v, d) {
+    if (typeof v !== 'string') return d;
+    if (/^#[0-9a-f]{6}$/i.test(v)) return v;
+    return /^#[0-9a-f]{3}$/i.test(v) ? '#' + v.slice(1).replace(/./g, '$&$&') : d;
+  }
+  const LOGO_DATA = /^data:image\/(png|jpe?g|gif|webp|svg\+xml)(;\s*[\w-]+=[\w."-]+)*;base64,[a-z0-9+/=]+$/i;
+
+  function cleanGlobal(v) {
+    const d = DEFAULTS.global, g = Object.assign({}, d, v);
+    return { mode: oneOf(g.mode, ['auto', 'dark', 'light'], d.mode), intensity: clamp(g.intensity, 0.8, 1, d.intensity), symbols: !!g.symbols, stripe: !!g.stripe, keys: !!g.keys };
+  }
+  function cleanTheme(v) {
+    const d = DEFAULTS.theme, t = Object.assign({}, d, v);
+    return {
+      preset: oneOf(t.preset, Object.keys(PRESETS), 'custom'),
+      bg: hex(t.bg, d.bg), bg2: hex(t.bg2, ''), card: hex(t.card, d.card), cardAlpha: clamp(t.cardAlpha, 0.05, 1, d.cardAlpha),
+      text: hex(t.text, d.text), accent: hex(t.accent, d.accent), bannerText: hex(t.bannerText, ''),
+      logo: oneOf(t.logo, ['mono', 'plate', 'native'], d.logo), scan: !!t.scan, mono: !!t.mono
+    };
+  }
+  function cleanHosts(v) {
+    const out = {};
+    if (isObj(v)) Object.keys(v).forEach((k) => {
+      const h = v[k];
+      if (k === '__proto__' || !isObj(h)) return;
+      out[k] = { name: str(h.name, ''), env: oneOf(h.env, Object.keys(ENVS), 'none'), envColor: hex(h.envColor, ''), ribbon: h.ribbon === undefined ? true : !!h.ribbon };
+    });
+    return out;
+  }
+  function cleanLogo(v) {
+    const d = DEFAULTS.logo, l = Object.assign({}, d, v);
+    // Only accept stored images as data: URLs; never let settings point the page at a remote host.
+    const raw = str(l.img, '');
+    const img = raw.length <= LOGO_MAX_BYTES * 1.4 && LOGO_DATA.test(raw) ? raw : '';
+    let mode = oneOf(l.mode, ['', 'z16', 'text', 'image'].concat(Object.keys(ART)), d.mode);
+    if (mode === 'image' && !img) mode = '';
+    return { mode, text: str(l.text, d.text), size: clamp(l.size, 14, 56, d.size), accent: !!l.accent, img, src: str(l.src, '') };
+  }
+  function cleanBanner(v) {
+    const d = DEFAULTS.banner, b = Object.assign({}, d, v);
+    return { type: !!b.type, cps: Math.round(clamp(b.cps, 5, 200, d.cps)), caret: !!b.caret };
+  }
+
+  function load() {
+    let raw = null;
+    try { if (typeof GM_getValue === 'function') raw = GM_getValue('cfg', null); } catch (e) {}
+    if (raw === null) { try { raw = localStorage.getItem('z16dm_cfg'); } catch (e) {} }
+    let c = {};
+    try { c = typeof raw === 'string' ? JSON.parse(raw) : (raw || {}); } catch (e) { c = {}; }
+    if (!isObj(c)) c = {};
+    return {
+      global: cleanGlobal(c.global),
+      theme: cleanTheme(c.theme),
+      hosts: cleanHosts(c.hosts),
+      logo: cleanLogo(c.logo),
+      banner: cleanBanner(c.banner),
+      ui: { open: Object.assign({}, c.ui && c.ui.open) },
+      known: Object.assign({}, c.known),     // hosts confirmed as PAN-OS
+      blocked: Object.assign({}, c.blocked)  // hosts the user turned off
+    };
+  }
+  let cfg = load();
+  function save() {
+    const s = JSON.stringify(cfg);
+    try { if (typeof GM_setValue === 'function') { GM_setValue('cfg', s); return; } } catch (e) {}
+    try { localStorage.setItem('z16dm_cfg', s); } catch (e) {}
+  }
+  const hostCfg = () => Object.assign({ name: '', env: 'none', envColor: '', ribbon: true }, cfg.hosts[HOST]);
+  const setHost = (k, v) => { cfg.hosts[HOST] = Object.assign(hostCfg(), { [k]: v }); save(); };
+  const envColor = (h) => h.envColor || (ENVS[h.env] || ENVS.none).color;
+  const envLabel = (h) => (ENVS[h.env] || ENVS.none).label;
+
+  // ============================================
+  //  Color helpers (contrast math is WCAG 2.x)
+  // ============================================
+  function hexToRgb(h) {
+    h = (h || '#000').replace('#', '');
+    if (h.length === 3) h = h.split('').map((x) => x + x).join('');
+    const n = parseInt(h, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const rgba = (h, a) => { const [r, g, b] = hexToRgb(h); return `rgba(${r},${g},${b},${a})`; };
+  function lum([r, g, b]) {
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  }
+  function contrast(a, b) {
+    const la = lum(a), lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+  // Card is drawn over the background; blend to get what the eye actualy sees.
+  function effectiveCard(t) {
+    const c = hexToRgb(t.card), bg = hexToRgb(t.bg), a = t.cardAlpha;
+    return c.map((v, i) => Math.round(v * a + bg[i] * (1 - a)));
+  }
+  const onColor = (hex) => (contrast(hexToRgb(hex), [255, 255, 255]) >= contrast(hexToRgb(hex), [17, 17, 17]) ? '#ffffff' : '#111111');
+
+  // ========================================================================
+  //  Page detection
+  // ========================================================================
+  // Nothing is applied until the page proves it's a PAN-OS management UI.
+  // Every check needs two independant signals so a random PHP or ExtJS site never matches.
+  //   Login page:        PAN-OS login form fields AND its login stylesheet or challenge field.
+  //   Logout page:       /php/logout.php AND the login stylesheet AND the logout message (it has no form fields).
+  //   Main UI:           PAN-OS ExtJS 3 asset path AND the app's own header/footer panels.
+  //   XML API browser:   /php/rest/browse.php AND the ExtJS 3 asset path AND <body class="api">.
+  //   REST API docs:     /restapi-doc/ AND the Redoc script AND a PAN-OS title.
+  // Hosts that pass are remembered so later visits can apply styles at document-start (no flash).
+  const path = location.pathname.toLowerCase();
+  let isLogin = /\/php\/(login|logout)\.php/.test(path); // only trusted for known hosts; re-checked below
+  let active = false;
+
+  // Stylesheet path varies: /styles/login/css/ on some boxes, /login/css/ on others.
+  const hasLoginCss = () => !!document.querySelector('link[href*="login/css/login-admin.css"]');
+  const fpLogout = () =>
+    /\/php\/logout\.php$/.test(path) && hasLoginCss() && !!document.querySelector('.login_fields #logout_message');
+  const fpLogin = () =>
+    fpLogout() ||
+    (!!(document.getElementById('login_form') && document.getElementById('passwd')) &&
+     (hasLoginCss() || !!document.getElementById('challengePwd')));
+  const hasExtAssets = () => !!document.querySelector('link[href*="/js/lib/extjs3/"], script[src*="/js/lib/extjs3/"]');
+  const fpMain = () =>
+    hasExtAssets() && !!document.getElementById('headerPanel') && !!document.getElementById('footerPanel');
+  const fpApi = () => path === '/php/rest/browse.php' && hasExtAssets() && !!document.body && document.body.classList.contains('api');
+  const isDocsPath = /^\/restapi-doc(\/|$)/.test(path);
+  const fpDocs = () => isDocsPath && !!document.querySelector('script[src*="redoc"]') && /^PAN-OS\b.*\bAPI\b/i.test(document.title);
+  // Other pages a firewall serves. Not recognizing one of these is no reason to forget the host.
+  const isPanPath = /^\/(php|api|restapi|restapi-doc)(\/|$)/.test(path);
+
+  const isBlocked = () => !!(cfg.blocked && cfg.blocked[HOST]);
+  const isKnown = () => !!(cfg.known && cfg.known[HOST]);
+  function remember(on) {
+    cfg.known = cfg.known || {};
+    if (on) cfg.known[HOST] = 1; else delete cfg.known[HOST];
+    save();
+  }
+
+  // =====================================================
+  //  CSS builders
+  // =====================================================
+  const UI_CSS = `
+    #z16-dm-btn { position:fixed; right:12px; bottom:12px; z-index:2147483647; width:34px; height:34px;
+      border-radius:50%; border:1px solid #555; background:#222; color:#eee; font:16px/30px Arial,sans-serif;
+      text-align:center; cursor:pointer; opacity:.6; box-shadow:0 2px 6px rgba(0,0,0,.4); padding:0; }
+    #z16-dm-btn:hover, #z16-dm-btn:focus-visible { opacity:1; outline:2px solid #4ea1ff; outline-offset:2px; }
+    #z16-dm-panel { position:fixed; right:12px; bottom:54px; z-index:2147483647; display:none; flex-direction:column;
+      max-height:min(80vh, 640px); width:300px; background:#16191d; color:#d8dbe0; border:1px solid #3a3f46; border-radius:10px;
+      font:12px/1.4 Arial,sans-serif; box-shadow:0 10px 30px rgba(0,0,0,.6); text-align:left; overflow:hidden; }
+    #z16-dm-panel * { font-family:Arial,sans-serif; box-sizing:border-box; }
+    #z16-dm-panel .z16-head { display:flex; align-items:center; gap:2px; padding:9px 8px 9px 12px; background:#1e2228;
+      border-bottom:1px solid #2c3137; flex:0 0 auto; }
+    #z16-dm-panel .z16-title { flex:1; font-weight:bold; font-size:13px; color:#f0f2f5; min-width:0; }
+    #z16-dm-panel .z16-title small { display:block; font-weight:normal; font-size:11px; color:#8b93a0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #z16-dm-panel .z16-icon { background:none; border:0; color:#9aa3af; width:26px; height:26px; border-radius:6px; padding:0;
+      font-size:14px; line-height:26px; cursor:pointer; }
+    #z16-dm-panel .z16-icon:hover { background:#2c323a; color:#fff; }
+    #z16-dm-panel .z16-body { overflow-y:auto; padding:6px 8px 10px; flex:1 1 auto; }
+    #z16-dm-panel details.z16-sec { border:1px solid #2a2f35; border-radius:8px; margin:6px 0; background:#1b1f24; }
+    #z16-dm-panel details.z16-sec > summary { list-style:none; cursor:pointer; padding:8px 10px; font-size:11px; font-weight:bold;
+      letter-spacing:.07em; text-transform:uppercase; color:#8ab4ff; display:flex; align-items:center; gap:8px; border-radius:8px; user-select:none; }
+    #z16-dm-panel details.z16-sec > summary::-webkit-details-marker { display:none; }
+    #z16-dm-panel details.z16-sec > summary::before { content:"\\25B8"; color:#6b7480; font-size:11px; transition:transform .15s; }
+    #z16-dm-panel details.z16-sec[open] > summary::before { transform:rotate(90deg); }
+    #z16-dm-panel details.z16-sec > summary:hover { background:#222830; }
+    #z16-dm-panel details.z16-sec[open] > summary { border-bottom:1px solid #2a2f35; border-radius:8px 8px 0 0; }
+    #z16-dm-panel .z16-sec-body { padding:6px 10px 8px; }
+    #z16-dm-panel .z16-sub { margin:10px 0 2px; font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:#7d8693; }
+    #z16-dm-panel .z16-sub:first-child { margin-top:2px; }
+    #z16-dm-panel label { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:6px 0; color:#d8dbe0; min-height:22px; }
+    #z16-dm-panel input[type=text], #z16-dm-panel select, #z16-dm-panel textarea {
+      background:#0f1216; color:#eee; border:1px solid #3a3f46; border-radius:5px; padding:4px 6px; font-size:12px; }
+    #z16-dm-panel input[type=text], #z16-dm-panel select { width:140px; }
+    #z16-dm-panel input[type=range] { width:120px; accent-color:#4ea1ff; }
+    #z16-dm-panel input[type=checkbox] { accent-color:#4ea1ff; width:15px; height:15px; margin:0; }
+    #z16-dm-panel input[type=color] { width:44px; height:22px; border:1px solid #3a3f46; border-radius:4px; background:none; padding:0; cursor:pointer; }
+    #z16-dm-panel input[type=file] { width:150px; font-size:11px; color:#aab; }
+    #z16-dm-panel textarea { width:100%; height:64px; margin-top:6px; font-family:monospace; resize:vertical; }
+    #z16-dm-panel button { background:#2b3138; color:#eee; border:1px solid #475059; border-radius:5px; padding:4px 10px; cursor:pointer; font-size:12px; }
+    #z16-dm-panel button:hover { background:#38404a; }
+    #z16-dm-panel .z16-btns { display:flex; gap:6px; margin:6px 0; }
+    #z16-dm-panel .z16-inline { display:flex; align-items:center; gap:6px; }
+    #z16-dm-panel .z16-val { font-size:11px; color:#aab4c0; min-width:34px; text-align:right; }
+    #z16-dm-panel *:focus-visible { outline:2px solid #4ea1ff; outline-offset:1px; }
+    #z16-dm-panel .z16-hint { font-size:11px; color:#8b93a0; margin:3px 0 4px; }
+    #z16-dm-panel .z16-hint.err { color:#ff9b9b; }
+    #z16-dm-panel .z16-hint.ok { color:#8fdc9f; }
+    #z16-contrast { margin:8px 0 2px; padding:6px 8px; border-radius:6px; background:#0f1216; border:1px solid #2a2f35; }
+    #z16-contrast.bad { background:#3a1414; border-color:#5a2020; color:#ffb3b3; }
+    #z16-contrast button { margin-left:6px; }
+    @media (prefers-reduced-motion: reduce) { #z16-dm-panel details.z16-sec > summary::before { transition:none; } }
+    #z16-ribbon { position:fixed; top:0; left:0; right:0; z-index:2147483646; height:26px; font:bold 12px/26px Arial,sans-serif;
+      letter-spacing:.12em; text-align:center; pointer-events:none; box-shadow:0 2px 8px rgba(0,0,0,.35); }
+    #z16-keys { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:2147483647; background:#16191d; color:#d8dbe0;
+      border:1px solid #3a3f46; border-radius:10px; padding:10px 16px; font:12px/1.8 Arial,sans-serif; box-shadow:0 10px 30px rgba(0,0,0,.6); white-space:pre; }
+    #z16-stripe { position:fixed; top:0; left:0; right:0; height:3px; z-index:2147483646; pointer-events:none; }
+    #z16-envtab { position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:2147483646; pointer-events:none;
+      font:bold 10px/18px Arial,sans-serif; letter-spacing:.12em; padding:0 10px; border-radius:0 0 6px 6px; opacity:.92; }
+  `;
+
+  // Flip a color twice and you should be back where you started. White makes it home. So does grey.
+  // Red leaves as #ff0000 and comes back as #ac3f3f. Something we cant quite figure out yet.
+  //
+  // const sonap = (color) => color.split('').reverse().join('');  // works on names, not on red
+  // const panos = (red) => sonap(sonap(red));                     // so close
+  function darkCss(i) {
+    return `
+      html.z16-dark { background:#111 !important; }
+      html.z16-dark body { filter: invert(${i}) hue-rotate(180deg) !important; background:#fff !important; }
+      html.z16-dark body img,
+      html.z16-dark body video,
+      html.z16-dark body picture,
+      html.z16-dark body [style*="background-image"]:not([style*="gradient"]),
+      html.z16-dark body .x-tree-node-icon { filter: invert(1) hue-rotate(180deg) !important; }
+      html.z16-dark body canvas { filter: invert(1) hue-rotate(180deg) brightness(.82) !important; }
+      html.z16-dark #headerPanel, html.z16-dark #footerPanel, html.z16-dark .z16-keep { filter: invert(1) hue-rotate(180deg) !important; }
+      html.z16-dark #headerPanel img, html.z16-dark #footerPanel img, html.z16-dark .z16-keep img,
+      html.z16-dark #headerPanel canvas, html.z16-dark #footerPanel canvas, html.z16-dark .z16-keep canvas,
+      html.z16-dark #headerPanel [style*="background-image"], html.z16-dark #footerPanel [style*="background-image"] { filter:none !important; }
+      html.z16-dark .ext-el-mask { background-color:#fff !important; opacity:.6 !important; }
+      html.z16-dark ::-webkit-scrollbar { width:10px; height:10px; }
+      html.z16-dark ::-webkit-scrollbar-thumb { background:#bbb; border-radius:5px; }
+      html.z16-dark ::-webkit-scrollbar-track { background:#eee; }
+      /* Status symbols for color-blind users; inherit text color so they work light or dark */
+      .z16-sym { display:inline-block; margin-left:3px; font:bold 11px/1 Arial,sans-serif; vertical-align:middle; }
+      ${cfg.global.symbols ? '' : '.z16-sym { display:none !important; }'}
+    `;
+  }
+
+  function loginCss(t, h) {
+    if (t.preset === 'classic') return '';
+    const bg = t.bg2 ? `linear-gradient(160deg, ${t.bg} 0%, ${t.bg2} 100%)` : t.bg;
+    const card = effectiveCard(t);
+    const cardIsLight = lum(card) > 0.45;
+    const env = envColor(h);
+    const top = env || t.accent;
+    const logo =
+      t.logo === 'mono' ? `filter: brightness(0) ${cardIsLight ? '' : 'invert(1)'} !important; opacity:.92;` :
+      t.logo === 'plate' ? 'background:#fff !important; padding:8px 14px !important; border-radius:8px !important;' : '';
+    const font = t.mono ? `font-family:"Courier New",Courier,monospace !important;` : '';
+    const glow = t.scan ? `text-shadow:0 0 6px ${rgba(t.text, 0.55)} !important;` : '';
+    return `
+      html, body { background:${bg} !important; background-attachment:fixed !important; min-height:100vh; }
+      .loginscreen_logo, #formdiv, #login_form, #taLogin { background:transparent !important; }
+      .login_fields {
+        background:${rgba(t.card, t.cardAlpha)} !important; color:${t.text} !important;
+        border:1px solid ${rgba(t.accent, 0.3)} !important; border-top:4px solid ${top} !important;
+        border-radius:10px !important; box-shadow:0 12px 40px rgba(0,0,0,.45) !important;
+        ${t.cardAlpha < 1 ? 'backdrop-filter:blur(14px) saturate(140%); -webkit-backdrop-filter:blur(14px) saturate(140%);' : ''}
+      }
+      .login_fields, .login_fields td, .login_fields span, .login_fields div, .login_fields a, .login_fields input { ${font} ${glow} }
+      .login_fields td, .login_fields span, .login_fields div { color:${t.text} !important; }
+      .login_fields > img { ${logo} }
+      .login_fields input[type=text], .login_fields input[type=password] {
+        background:transparent !important; color:${t.text} !important; caret-color:${t.accent};
+        border:0 !important; border-bottom:1px solid ${rgba(t.text, 0.4)} !important; box-shadow:none !important;
+      }
+      .login_fields input::placeholder { color:${rgba(t.text, 0.65)} !important; }
+      .login_fields input:-webkit-autofill { -webkit-text-fill-color:${t.text} !important; -webkit-box-shadow:0 0 0 40px ${rgba(t.card, 1)} inset !important; }
+      .login_fields input[type=text]:focus, .login_fields input[type=password]:focus {
+        outline:2px solid ${t.accent} !important; outline-offset:3px; border-bottom-color:${t.accent} !important; }
+      .login_fields select { background:${rgba(t.card, 1)} !important; color:${t.text} !important; border:1px solid ${rgba(t.text, 0.3)} !important; }
+      #submit { background:${t.accent} !important; color:${onColor(t.accent)} !important; border:0 !important;
+        border-radius:6px !important; font-weight:bold !important; text-shadow:none !important; }
+      #submit:disabled { opacity:.45 !important; }
+      #submit:focus-visible { outline:2px solid ${t.text} !important; outline-offset:2px; }
+      /* Logout page's Log In button is input#login, not #submit */
+      .login_fields input#login { background:${t.accent} !important; color:${onColor(t.accent)} !important; border:0 !important;
+        border-radius:6px !important; font-weight:bold !important; text-shadow:none !important; }
+      .login_fields input#login:focus-visible { outline:2px solid ${t.text} !important; outline-offset:2px; }
+      #trSSOLink { color:${t.accent} !important; }
+      #dError { color:#ff7b7b !important; }
+      #dError::before { content:"\\26A0  "; }
+      #z16-devname { width:auto !important; float:none !important; margin:8px 0 4px !important; padding:0 !important;
+        text-align:center !important; color:${t.text}; ${font} }
+      #z16-devname .z16-pill { text-shadow:none !important; color:${env ? onColor(env) : t.text} !important; }
+      /* Login banner (Device > Setup > Management > Login Banner). PAN-OS hard-codes near-black text in a <pre>.
+         Only the wrapper that directly holds the <pre> gets the box; outer wrappers stay invisible. */
+      #motd, #motd .msg { background:transparent !important; border:0 !important; box-shadow:none !important; }
+      #motd .msg:has(> pre) { background:${rgba(t.card, t.cardAlpha)} !important; border:1px solid ${rgba(t.accent, 0.3)} !important;
+        border-radius:8px !important; ${t.cardAlpha < 1 ? 'backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);' : ''} }
+      #motd pre { color:${t.bannerText || t.text} !important; background:transparent !important; border:0 !important;
+        margin:0 !important; white-space:pre-wrap !important; ${font} ${glow} }
+      #motd pre.z16-typing { cursor:pointer; }
+      .z16-caret { display:inline-block; width:.55em; height:1.05em; margin-left:1px; vertical-align:text-bottom;
+        background:currentColor; animation:z16blink 1s steps(1) infinite; }
+      @keyframes z16blink { 50% { opacity:0; } }
+      @media (prefers-reduced-motion: reduce) { .z16-caret { animation:none; } }
+      .z16-sr { position:absolute !important; width:1px !important; height:1px !important; overflow:hidden !important;
+        clip:rect(0 0 0 0) !important; white-space:nowrap !important; }
+      ${customLogoActive() ? '.login_fields > img { display:none !important; }' : ''}
+      #z16-logo { width:auto !important; float:none !important; margin:22px 24px 4px !important; padding:0 !important;
+        text-align:center !important; line-height:1.1; overflow-wrap:anywhere; }
+      #z16-logo .z16-logo-text { font-weight:bold; letter-spacing:.02em; font-size:${cfg.logo.size}px;
+        color:${cfg.logo.accent ? t.accent : t.text} !important; ${font} ${glow} }
+      #z16-logo svg { display:block; width:100%; height:auto; fill:${cfg.logo.accent ? t.accent : t.text} !important;
+        ${t.scan ? `filter:drop-shadow(0 0 4px ${rgba(cfg.logo.accent ? t.accent : t.text, 0.55)});` : ''} }
+      #z16-logo svg.z16-art { overflow:visible; filter:none; }
+      #z16-logo img { max-width:100%; max-height:110px; display:inline-block; }
+      #z16-devname b { font-size:15px; letter-spacing:.02em; }
+      #z16-devname small { display:block; opacity:.7; font-size:11px; margin-top:2px; }
+      #z16-devname .z16-pill { display:inline-block; margin-top:5px; padding:1px 8px; border-radius:10px; font:bold 10px/16px Arial,sans-serif;
+        letter-spacing:.1em; background:${env || 'transparent'}; color:${env ? onColor(env) : t.text}; }
+      ${t.scan ? `html::after { content:""; position:fixed; inset:0; pointer-events:none; z-index:2147483645;
+        background:repeating-linear-gradient(to bottom, rgba(0,0,0,.22) 0, rgba(0,0,0,.22) 1px, transparent 1px, transparent 3px); }` : ''}
+      .z16-unyellow { background-color:transparent !important; background-image:none !important; }
+    `;
+  }
+
+  function putStyle(id, css) {
+    let el = document.getElementById(id);
+    if (!el) { el = document.createElement('style'); el.id = id; (document.head || document.documentElement).appendChild(el); }
+    if (el.textContent !== css) el.textContent = css;
+  }
+
+  // ==================================================================
+  //  Login page: strip legacy yellow, device name, ribbon
+  // ==================================================================
+  function isYellowish(rgb) {
+    const m = rgb && rgb.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+    if (!m) return false;
+    const [r, g, b, a] = [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+    return a > 0.1 && r > 190 && g > 140 && b < 130 && r - b > 90;
+  }
+  function stripYellow() {
+    if (cfg.theme.preset === 'classic' || !document.body) return;
+    document.body.querySelectorAll('*').forEach((el) => {
+      if (el.closest('.login_fields') || (el.id && el.id.startsWith('z16-'))) return;
+      if (isYellowish(getComputedStyle(el).backgroundColor)) el.classList.add('z16-unyellow');
+    });
+  }
+  // =======================================
+  //  Custom logo (text or stored image)
+  // =======================================
+  function customLogoActive() {
+    const l = cfg.logo;
+    return cfg.theme.preset !== 'classic' && (l.mode === 'z16' || ART[l.mode] || (l.mode === 'text' && l.text.trim()) || (l.mode === 'image' && l.img));
+  }
+  function fillVars(s) {
+    const h = hostCfg();
+    return s.replace(/\{name\}/gi, h.name || HOST).replace(/\{host\}/gi, HOST).replace(/\{env\}/gi, envLabel(h)).replace(/\s*·\s*$/, '').trim();
+  }
+  function renderLogo(card) {
+    let el = document.getElementById('z16-logo');
+    if (!customLogoActive()) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'z16-logo';
+      const orig = card.querySelector(':scope > img');
+      orig ? orig.before(el) : card.prepend(el);
+    }
+    el.innerHTML = '';
+    if (cfg.logo.mode === 'text') {
+      const s = document.createElement('div');
+      s.className = 'z16-logo-text';
+      s.textContent = fillVars(cfg.logo.text);
+      el.appendChild(s);
+    } else if (cfg.logo.mode === 'z16') {
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', Z16_MARK.viewBox);
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', Z16_MARK.label);
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('transform', Z16_MARK.transform);
+      p.setAttribute('d', Z16_MARK.d);
+      svg.appendChild(p);
+      el.appendChild(svg);
+    } else if (ART[cfg.logo.mode]) {
+      el.innerHTML = ART[cfg.logo.mode]; // static strings above, no user input
+    } else {
+      const i = document.createElement('img');
+      i.alt = 'Logo';
+      i.src = cfg.logo.img; // data: URL only, allowed by the page CSP; never a remote URL
+      el.appendChild(i);
+    }
+  }
+  // Rasterize to fit the box and the storage cap. SVGs that are allready small are kept as-is.
+  function normalizeImage(dataUrl, mime) {
+    return new Promise((resolve, reject) => {
+      if (/svg/.test(mime) && dataUrl.length <= LOGO_MAX_BYTES) return resolve(dataUrl);
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, LOGO_MAX_W / img.naturalWidth, LOGO_MAX_H / img.naturalHeight);
+        const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        let out = c.toDataURL('image/png');
+        if (out.length > LOGO_MAX_BYTES) out = c.toDataURL('image/webp', 0.85);
+        if (out.length > LOGO_MAX_BYTES) return reject(new Error('Image is still over 256 KB after resizing.'));
+        resolve(out);
+      };
+      img.onerror = () => reject(new Error('That file did not decode as an image.'));
+      img.src = dataUrl;
+    });
+  }
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(new Error('Could not read the file.'));
+      r.readAsDataURL(blob);
+    });
+  }
+  // One-time download through the userscript manager (bypasses the page CSP),
+  // then stored locally. The login page never contacts the image host.
+  function fetchLogo(url) {
+    return new Promise((resolve, reject) => {
+      if (!/^https?:\/\//i.test(url)) return reject(new Error('Use an http(s) URL.'));
+      if (typeof GM_xmlhttpRequest !== 'function') return reject(new Error('Your userscript manager does not allow downloads. Upload the file instead.'));
+      GM_xmlhttpRequest({
+        method: 'GET', url, responseType: 'blob', timeout: 10000, anonymous: true,
+        onload: (r) => {
+          const blob = r.response;
+          if (r.status < 200 || r.status >= 300 || !blob) return reject(new Error(`Download failed (HTTP ${r.status}).`));
+          if (blob.type && !/^image\//.test(blob.type)) return reject(new Error(`Not an image (${blob.type}).`));
+          if (blob.size > 5 * 1024 * 1024) return reject(new Error('Source image is over 5 MB.'));
+          resolve(blob);
+        },
+        onerror: () => reject(new Error('Download failed. Check the URL or your network.')),
+        ontimeout: () => reject(new Error('Download timed out.'))
+      });
+    });
+  }
+
+  // ==========================================================
+  //  Login banner typewriter
+  // ==========================================================
+  // Types the banner out at cfg.banner.cps characters per second. Newlines get a short pause.
+  // Click the banner to skip. Screen readers get the full text from a hidden copy right away,
+  // and reduced-motion users just see the whole thing.
+  let twFrame = null;
+  function typewriter() {
+    const pre = document.querySelector('#motd pre');
+    if (!pre) return;
+    if (pre.dataset.z16full === undefined) pre.dataset.z16full = pre.textContent;
+    const full = pre.dataset.z16full;
+    if (twFrame) { cancelAnimationFrame(twFrame); twFrame = null; }
+
+    let sr = pre.parentElement.querySelector(':scope > .z16-sr');
+    const b = cfg.banner;
+    const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const show = () => { pre.textContent = full; pre.classList.remove('z16-typing'); pre.removeAttribute('aria-hidden'); if (sr) sr.remove(); };
+    if (!b.type || reduce || cfg.theme.preset === 'classic' || !full.trim()) return show();
+
+    if (!sr) { sr = document.createElement('span'); sr.className = 'z16-sr'; sr.textContent = full; pre.before(sr); }
+    pre.setAttribute('aria-hidden', 'true');
+    pre.classList.add('z16-typing');
+    pre.textContent = '';
+    const txt = document.createTextNode('');
+    pre.appendChild(txt);
+    let caret = null;
+    if (b.caret) { caret = document.createElement('span'); caret.className = 'z16-caret'; pre.appendChild(caret); }
+
+    const NEWLINE_PAUSE = 6; // in character-times
+    const target = full.replace(/\s+$/, ''); // trailing newline would push the cursor onto its own line
+    let i = 0, budget = 0, last = performance.now();
+    const finish = () => {
+      if (twFrame) cancelAnimationFrame(twFrame);
+      twFrame = null;
+      txt.data = target;
+      pre.classList.remove('z16-typing');
+    };
+    const step = (now) => {
+      budget += ((now - last) / 1000) * Math.max(1, b.cps);
+      last = now;
+      while (budget >= 1 && i < target.length) {
+        const ch = target[i++];
+        budget -= ch === '\n' ? NEWLINE_PAUSE : 1;
+      }
+      txt.data = target.slice(0, i);
+      if (i < target.length) twFrame = requestAnimationFrame(step); else finish();
+    };
+    pre.onclick = () => { if (twFrame) finish(); };
+    twFrame = requestAnimationFrame(step);
+  }
+
+  function renderLoginExtras() {
+    const h = hostCfg();
+    const card = document.querySelector('.login_fields');
+    if (card) renderLogo(card);
+    let dn = document.getElementById('z16-devname');
+    if (card && cfg.theme.preset !== 'classic') {
+      if (!dn) {
+        dn = document.createElement('div');
+        dn.id = 'z16-devname';
+        const logo = card.querySelector(':scope > img');
+        logo ? logo.after(dn) : card.prepend(dn);
+      }
+      const label = envLabel(h);
+      dn.innerHTML = '';
+      // If a text logo already shows the name, skip the duplicate line and and keep just the address.
+      const logoHasName = customLogoActive() && cfg.logo.mode === 'text' && /\{name\}/i.test(cfg.logo.text);
+      if (!logoHasName) { const b = document.createElement('b'); b.textContent = h.name || HOST; dn.appendChild(b); }
+      if (h.name || logoHasName) { const s = document.createElement('small'); s.textContent = HOST; dn.appendChild(s); }
+      if (label) { const p = document.createElement('span'); p.className = 'z16-pill'; p.textContent = label; dn.appendChild(document.createElement('br')); dn.appendChild(p); }
+    } else if (dn) dn.remove();
+    renderRibbon(h, true);
+  }
+  function renderRibbon(h, login) {
+    const color = envColor(h), label = envLabel(h);
+    const show = color && label && (login ? h.ribbon : cfg.global.stripe);
+    const ids = login ? ['z16-ribbon'] : ['z16-stripe', 'z16-envtab'];
+    ids.forEach((id) => { const e = document.getElementById(id); if (e && !show) e.remove(); });
+    if (!show) return;
+    const make = (id) => { let e = document.getElementById(id); if (!e) { e = document.createElement('div'); e.id = id; document.documentElement.appendChild(e); } return e; };
+    if (login) {
+      const r = make('z16-ribbon');
+      r.style.background = color; r.style.color = onColor(color);
+      r.textContent = `${label}  ·  ${h.name || HOST}`;
+    } else {
+      const s = make('z16-stripe'); s.style.background = color;
+      const t = make('z16-envtab'); t.style.background = color; t.style.color = onColor(color);
+      t.textContent = h.name ? `${label} · ${h.name}` : label;
+    }
+  }
+
+  // ===========================================================================
+  //  Post-login: natively dark floating bits, status symbols
+  // ===========================================================================
+  function isDarkBg(el) {
+    const m = getComputedStyle(el).backgroundColor.match(/rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/);
+    if (!m || (m[4] !== undefined && +m[4] < 0.5)) return false;
+    return (+m[1] * 0.299 + +m[2] * 0.587 + +m[3] * 0.114) < 70;
+  }
+  function tagKeep(el) {
+    if (!(el instanceof HTMLElement) || (el.id && el.id.startsWith('z16-'))) return;
+    if (el.classList.contains('ext-el-mask') || el.closest('#headerPanel,#footerPanel,.z16-keep')) return;
+    if (isDarkBg(el)) el.classList.add('z16-keep');
+  }
+
+  // Status icons are images named like interface_up.png / interface_down_noconfig.png.
+  // Add a shape next to them so state never depends on telling red from green.
+  const SYM = [
+    { re: /(^|[_-])(noconfig|unconfigured|disabled|unknown|grey|gray|na)([_-]|$)/, ch: '○', tip: 'not configured' },
+    { re: /(^|[_-])(down|fail|failed|error|red|critical|offline|disconnected|bad|unreachable|nok)([_-]|$)/, ch: '✕', tip: 'down' },
+    { re: /(^|[_-])(warn|warning|yellow|amber|partial|degraded|suspended|pending)([_-]|$)/, ch: '▲', tip: 'warning' },
+    { re: /(^|[_-])(up|green|ok|success|online|connected|healthy|active)([_-]|$)/, ch: '✓', tip: 'up' }
+  ];
+  function decorateStatus() {
+    if (!cfg.global.symbols || !document.body) return;
+    document.body.querySelectorAll('img:not([data-z16s])').forEach((img) => {
+      img.setAttribute('data-z16s', '1');
+      if (img.width > 24 || img.height > 24) return;
+      const base = (img.getAttribute('src') || '').split('?')[0].split('/').pop().replace(/\.\w+$/, '').toLowerCase();
+      if (!base) return;
+      const hit = SYM.find((s) => s.re.test(base));
+      if (!hit) return;
+      const s = document.createElement('span');
+      s.className = 'z16-sym';
+      s.textContent = hit.ch;
+      s.setAttribute('aria-hidden', 'true');
+      img.after(s);
+      if (!img.alt) img.alt = hit.tip;
+    });
+  }
+  function watchPostLogin() {
+    [...document.body.children].forEach(tagKeep);
+    let pending = false;
+    new MutationObserver((muts) => {
+      muts.forEach((m) => { if (m.target === document.body) m.addedNodes.forEach((n) => setTimeout(() => tagKeep(n), 0)); });
+      if (!pending) { pending = true; setTimeout(() => { pending = false; decorateStatus(); }, 300); }
+    }).observe(document.body, { childList: true, subtree: true });
+    decorateStatus();
+  }
+
+  // The XML API browser nests its dark bars, so check everything once. Parents come first in document order.
+  // This page has no scripts to hold things up, so wait for load or the stylesheets may not be in yet.
+  function keepDarkBars() {
+    const tag = () => document.body.querySelectorAll('*').forEach(tagKeep);
+    if (document.readyState === 'complete') tag(); else window.addEventListener('load', tag, { once: true });
+  }
+
+  // The REST API docs are drawn by Redoc, which has a dark code column and generated class names. Find the
+  // classes with a dark background and flip those back. A stylesheet survives Redoc redrawing itself.
+  function watchDocs() {
+    const seen = new Set(), dark = [];
+    const scan = () => {
+      const before = dark.length;
+      document.body.querySelectorAll('.redoc-wrap [class]').forEach((el) => {
+        const c = el.getAttribute('class');
+        if (seen.has(c)) return;
+        seen.add(c);
+        if (el instanceof HTMLElement && el.classList.length && isDarkBg(el)) dark.push([...el.classList].map((x) => '.' + CSS.escape(x)).join(''));
+      });
+      if (dark.length === before) return;
+      const list = `:is(${dark.join(',')})`;
+      putStyle('z16-docs', `html.z16-dark body ${list} { filter:invert(1) hue-rotate(180deg) !important; }
+        html.z16-dark body ${list} ${list}, html.z16-dark body ${list} img { filter:none !important; }
+        /* The logo has black lettering on a clear background, so let it flip with the page */
+        html.z16-dark body .menu-content img { filter:none !important; }`);
+    };
+    let pending = false;
+    new MutationObserver(() => { if (!pending) { pending = true; setTimeout(() => { pending = false; scan(); }, 300); } })
+      .observe(document.body, { childList: true, subtree: true });
+    scan();
+  }
+
+  // ===============================================
+  //  Apply
+  // ===============================================
+  const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+  const wantDark = () => cfg.global.mode === 'dark' || (cfg.global.mode === 'auto' && mq && mq.matches);
+
+  function refresh() {
+    putStyle('z16-ui', UI_CSS);
+    if (isLogin) {
+      putStyle('z16-panos-dark', loginCss(cfg.theme, hostCfg()));
+      if (document.body) { stripYellow(); renderLoginExtras(); }
+    } else {
+      putStyle('z16-panos-dark', darkCss(cfg.global.intensity));
+      document.documentElement.classList.toggle('z16-dark', wantDark());
+      if (document.body) renderRibbon(hostCfg(), false);
+    }
+    updateContrast();
+  }
+
+  // =====================================================================
+  //  Settings panel (lives on <html>, outside the inverted <body>)
+  // =====================================================================
+  let panel;
+  const $ = (id) => panel && panel.querySelector('#' + id);
+
+  function opts(map, sel, labelKey) {
+    return Object.keys(map).map((k) => `<option value="${k}"${k === sel ? ' selected' : ''}>${labelKey ? (map[k][labelKey] || 'None') : map[k]}</option>`).join('');
+  }
+
+  function updateContrast() {
+    const box = $('z16-contrast');
+    if (!box) return;
+    const t = cfg.theme;
+    if (!isLogin || t.preset === 'classic') { box.style.display = 'none'; return; }
+    box.style.display = '';
+    const card = effectiveCard(t);
+    const best = contrast([255, 255, 255], card) >= contrast([17, 17, 17], card) ? '#ffffff' : '#111111';
+    const rText = contrast(hexToRgb(t.text), card);
+    const rBanner = t.bannerText ? contrast(hexToRgb(t.bannerText), card) : rText;
+    const worst = Math.min(rText, rBanner);
+    const ok = worst >= 4.5;
+    const grade = (r) => (r >= 7 ? '✓ AAA' : r >= 4.5 ? '✓ AA' : '⚠ below AA');
+    box.className = ok ? '' : 'bad';
+    box.innerHTML = `Text <b>${rText.toFixed(1)}:1</b> ${grade(rText)}` +
+      (t.bannerText ? `<br>Banner <b>${rBanner.toFixed(1)}:1</b> ${grade(rBanner)}` : '');
+    if (!ok) {
+      const fix = document.createElement('button');
+      fix.textContent = 'Fix';
+      fix.onclick = (e) => {
+        if (!e.isTrusted) return;
+        if (rText < 4.5) { t.text = best; t.preset = 'custom'; }
+        if (t.bannerText && rBanner < 4.5) t.bannerText = best;
+        save(); syncInputs(); refresh();
+      };
+      box.appendChild(fix);
+    }
+  }
+
+  function syncInputs() {
+    if (!panel) return;
+    const h = hostCfg(), t = cfg.theme, g = cfg.global;
+    const setv = (id, v) => { const e = $(id); if (e) { if (e.type === 'checkbox') e.checked = !!v; else e.value = v; } };
+    setv('z16-name', h.name); setv('z16-env', h.env); setv('z16-envc', envColor(h) || '#888888'); setv('z16-ribbon-cb', h.ribbon);
+    setv('z16-mode', g.mode); setv('z16-int', g.intensity); setv('z16-sym', g.symbols); setv('z16-stripe-cb', g.stripe); setv('z16-keys-cb', g.keys);
+    setv('z16-preset', PRESETS[t.preset] ? t.preset : 'custom');
+    if (t.preset !== 'classic') {
+      setv('z16-bg', t.bg); setv('z16-bg2', t.bg2 || t.bg); setv('z16-solid', !t.bg2);
+      setv('z16-card', t.card); setv('z16-alpha', t.cardAlpha); setv('z16-text', t.text); setv('z16-accent', t.accent);
+      setv('z16-logostyle', t.logo); setv('z16-scan', t.scan);
+      setv('z16-bannermatch', !t.bannerText); setv('z16-bannertext', t.bannerText || t.text);
+      const br = $('z16-bannerrow'); if (br) br.style.display = t.bannerText ? '' : 'none';
+    }
+    const bn = cfg.banner;
+    setv('z16-twon', bn.type); setv('z16-twcps', bn.cps); setv('z16-twcaret', bn.caret);
+    const cv = $('z16-twcpsval'); if (cv) cv.textContent = `${bn.cps}/s`;
+    const tr = $('z16-twrows'); if (tr) tr.style.display = bn.type ? '' : 'none';
+    const classic = t.preset === 'classic';
+    const themeRows = $('z16-theme-rows');
+    if (themeRows) themeRows.style.display = classic ? 'none' : '';
+    panel.querySelectorAll('.z16-needs-theme').forEach((d) => { d.style.display = classic ? 'none' : ''; });
+    const l = cfg.logo;
+    setv('z16-logomode', l.mode); setv('z16-logotext', l.text); setv('z16-logosize', l.size); setv('z16-logoaccent', l.accent);
+    const show = (id, on) => { const e = $(id); if (e) e.style.display = on ? '' : 'none'; };
+    show('z16-logo-default', !l.mode); show('z16-logo-textrows', l.mode === 'text'); show('z16-logo-imgrows', l.mode === 'image');
+    show('z16-logo-accentrow', l.mode === 'text' || l.mode === 'z16');
+  }
+
+  function buildUi() {
+    if (document.getElementById('z16-dm-btn')) return;
+    const btn = document.createElement('button');
+    btn.id = 'z16-dm-btn';
+    btn.type = 'button';
+    btn.textContent = '◐';
+    btn.title = isLogin ? 'Login screen theme' : 'Dark mode settings (Alt+Shift+N toggles)';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-expanded', 'false');
+
+    panel = document.createElement('div');
+    panel.id = 'z16-dm-panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'sonap settings');
+
+    // Collapsible sections. Open/closed state is remembered between visits.
+    const sec = (key, title, body, extraCls) => {
+      const open = cfg.ui.open[key] !== undefined ? cfg.ui.open[key] : (key === 'device' || key === 'theme' || key === 'dark');
+      return `<details class="z16-sec ${extraCls || ''}" data-sec="${key}"${open ? ' open' : ''}>
+        <summary>${title}</summary><div class="z16-sec-body">${body}</div></details>`;
+    };
+    const device = sec('device', 'This firewall', `
+      <label>Friendly name <input type="text" id="z16-name" placeholder="${HOST}"></label>
+      <label>Environment <select id="z16-env">${opts(ENVS, 'none', 'label')}</select></label>
+      <label>Env color <input type="color" id="z16-envc"></label>
+      ${isLogin ? '<label>Top ribbon <input type="checkbox" id="z16-ribbon-cb"></label>' : '<label>Env stripe + tab <input type="checkbox" id="z16-stripe-cb"></label>'}
+    `);
+    const login =
+      sec('theme', 'Theme', `
+        <label>Preset <select id="z16-preset">${opts(PRESETS, 'midnight', 'label')}<option value="custom">Custom</option></select></label>
+        <div id="z16-theme-rows">
+          <div class="z16-sub">Background</div>
+          <label>Color <input type="color" id="z16-bg"></label>
+          <label>Gradient end <input type="color" id="z16-bg2"></label>
+          <label>Solid <input type="checkbox" id="z16-solid"></label>
+          <div class="z16-sub">Login box</div>
+          <label>Card <input type="color" id="z16-card"></label>
+          <label>Opacity <input type="range" id="z16-alpha" min="0.05" max="1" step="0.05"></label>
+          <label>Text <input type="color" id="z16-text"></label>
+          <label>Accent <input type="color" id="z16-accent"></label>
+          <label>CRT scanlines <input type="checkbox" id="z16-scan"></label>
+          <div id="z16-contrast"></div>
+        </div>
+      `) +
+      sec('logo', 'Logo', `
+        <label>Show <select id="z16-logomode"><option value="">Default logo</option><option value="z16">Zero One Six</option><option value="neon">Hackedy Hack</option><option value="any">Any Any Any</option><option value="text">Text</option><option value="image">Custom image</option></select></label>
+        <div id="z16-logo-default">
+          <label>Style <select id="z16-logostyle"><option value="mono">Monochrome</option><option value="plate">White plate</option><option value="native">Original</option></select></label>
+        </div>
+        <div id="z16-logo-textrows">
+          <label>Text <input type="text" id="z16-logotext" placeholder="{name}"></label>
+          <div class="z16-hint">Variables: {name} {host} {env}</div>
+          <label>Size <input type="range" id="z16-logosize" min="14" max="56" step="1"></label>
+        </div>
+        <div id="z16-logo-accentrow">
+          <label>Use accent color <input type="checkbox" id="z16-logoaccent"></label>
+        </div>
+        <div id="z16-logo-imgrows">
+          <label>Upload <input type="file" id="z16-logofile" accept="image/*"></label>
+          <label>or URL <input type="text" id="z16-logourl" placeholder="https://..."></label>
+          <div class="z16-btns"><button type="button" id="z16-logofetch">Fetch and save</button><button type="button" id="z16-logoclear">Clear</button></div>
+          <div class="z16-hint" id="z16-logostatus">Downloaded once and stored locally. The login page never loads it from the web.</div>
+        </div>
+      `, 'z16-needs-theme') +
+      sec('banner', 'Login banner', `
+        <label>Match text color <input type="checkbox" id="z16-bannermatch"></label>
+        <label id="z16-bannerrow">Banner color <input type="color" id="z16-bannertext"></label>
+        <label>Typewriter effect <input type="checkbox" id="z16-twon"></label>
+        <div id="z16-twrows">
+          <label>Speed <span class="z16-inline"><span id="z16-twcpsval" class="z16-val"></span><input type="range" id="z16-twcps" min="5" max="200" step="5"></span></label>
+          <label>Blinking cursor <input type="checkbox" id="z16-twcaret"></label>
+          <div class="z16-btns"><button type="button" id="z16-twreplay">↻ Replay</button></div>
+          <div class="z16-hint">Click the banner to skip ahead.</div>
+        </div>
+      `, 'z16-needs-theme') +
+      sec('share', 'Share', `
+        <div class="z16-btns"><button type="button" id="z16-export">Export</button><button type="button" id="z16-import">Import</button></div>
+        <label>Include firewalls <input type="checkbox" id="z16-exphosts"></label>
+        <textarea id="z16-io" placeholder="Export fills this box. Paste a theme here, then Import." spellcheck="false"></textarea>
+        <div class="z16-hint" id="z16-iostatus">Include firewalls adds your saved hostnames, names and environments. That export goes to the clipboard only.</div>
+      `);
+    const post =
+      sec('dark', 'Dark mode', `
+        <label>Mode <select id="z16-mode"><option value="auto">Auto (OS)</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+        <label>Intensity <input type="range" id="z16-int" min="0.80" max="1" step="0.01"></label>
+        <div class="z16-hint">Alt+Shift+N toggles dark and light (Option+Shift+N on a Mac).</div>
+      `) +
+      sec('a11y', 'Accessibility', `
+        <label title="Adds ✓ ✕ ▲ ○ next to status icons">Status symbols <input type="checkbox" id="z16-sym"></label>
+        <div class="z16-hint">✓ up · ✕ down · ▲ warning · ○ not configured</div>
+      `) +
+      sec('keys', 'Keyboard', `
+        <label>Navigation keys <input type="checkbox" id="z16-keys-cb"></label>
+        <div class="z16-hint">Press g, then a letter, to jump around the main UI. Press ? for the list.</div>
+      `);
+
+    panel.innerHTML = `
+      <div class="z16-head">
+        <div class="z16-title">${isLogin ? 'Login theme' : 'Dark mode'}<small>${HOST}</small></div>
+        <button type="button" class="z16-icon" id="z16-expall" title="Expand all" aria-label="Expand all sections">⊞</button>
+        <button type="button" class="z16-icon" id="z16-colall" title="Collapse all" aria-label="Collapse all sections">⊟</button>
+        <button type="button" class="z16-icon" id="z16-close" title="Close (Esc)" aria-label="Close settings">✕</button>
+      </div>
+      <div class="z16-body">${device}${isLogin ? login : post}</div>`;
+    document.documentElement.appendChild(panel);
+    document.documentElement.appendChild(btn);
+
+    const toggle = (open) => {
+      const show = open === undefined ? panel.style.display !== 'flex' : open;
+      panel.style.display = show ? 'flex' : 'none';
+      btn.setAttribute('aria-expanded', String(show));
+      if (show) { const f = panel.querySelector('summary'); if (f) f.focus(); } else btn.focus();
+    };
+    // The page shares this DOM, and a hostile page can fake the PAN-OS fingerprint. Only act on real
+    // user input, so page scripts can't click Export, Import or Fetch.
+    const trusted = (fn) => (e) => { if (e.isTrusted) fn(e); };
+    btn.addEventListener('click', trusted(() => toggle()));
+    panel.addEventListener('keydown', trusted((e) => { if (e.key === 'Escape') toggle(false); }));
+    panel.querySelector('#z16-close').addEventListener('click', trusted(() => toggle(false)));
+    const secs = () => [...panel.querySelectorAll('details.z16-sec')];
+    const saveOpen = () => { secs().forEach((d) => { cfg.ui.open[d.dataset.sec] = d.open; }); save(); };
+    secs().forEach((d) => d.addEventListener('toggle', saveOpen));
+    panel.querySelector('#z16-expall').addEventListener('click', trusted(() => secs().forEach((d) => { if (d.style.display !== 'none') d.open = true; })));
+    panel.querySelector('#z16-colall').addEventListener('click', trusted(() => secs().forEach((d) => { d.open = false; })));
+
+    const on = (id, ev, fn) => { const e = $(id); if (e) e.addEventListener(ev, trusted(fn)); };
+    const themeSet = (k, v) => { cfg.theme[k] = v; cfg.theme.preset = 'custom'; save(); syncInputs(); refresh(); };
+
+    on('z16-name', 'input', (e) => { setHost('name', e.target.value.trim()); refresh(); });
+    on('z16-env', 'change', (e) => { setHost('env', e.target.value); setHost('envColor', ''); syncInputs(); refresh(); });
+    on('z16-envc', 'input', (e) => { setHost('envColor', e.target.value); refresh(); });
+    on('z16-ribbon-cb', 'change', (e) => { setHost('ribbon', e.target.checked); refresh(); });
+
+    on('z16-preset', 'change', (e) => {
+      const p = PRESETS[e.target.value];
+      if (p) { cfg.theme = Object.assign({}, cfg.theme, p, { preset: e.target.value }); delete cfg.theme.label; }
+      else cfg.theme.preset = 'custom';
+      save(); syncInputs(); refresh();
+    });
+    on('z16-bg', 'input', (e) => themeSet('bg', e.target.value));
+    on('z16-bg2', 'input', (e) => { if (!$('z16-solid').checked) themeSet('bg2', e.target.value); });
+    on('z16-solid', 'change', (e) => themeSet('bg2', e.target.checked ? '' : $('z16-bg2').value));
+    on('z16-card', 'input', (e) => themeSet('card', e.target.value));
+    on('z16-alpha', 'input', (e) => themeSet('cardAlpha', parseFloat(e.target.value)));
+    on('z16-text', 'input', (e) => themeSet('text', e.target.value));
+    on('z16-accent', 'input', (e) => themeSet('accent', e.target.value));
+    on('z16-logostyle', 'change', (e) => themeSet('logo', e.target.value));
+
+    const logoSet = (k, v) => { cfg.logo[k] = v; save(); syncInputs(); refresh(); };
+    const status = (msg, kind) => { const s = $('z16-logostatus'); if (s) { s.textContent = msg; s.className = 'z16-hint' + (kind ? ' ' + kind : ''); } };
+    const storeBlob = async (blob, srcLabel) => {
+      status('Processing...');
+      try {
+        const raw = await blobToDataUrl(blob);
+        const img = await normalizeImage(raw, blob.type || '');
+        cfg.logo.img = img; cfg.logo.src = srcLabel; cfg.logo.mode = 'image';
+        save(); syncInputs(); refresh();
+        status(`Saved (${Math.round(img.length / 1024)} KB).`, 'ok');
+      } catch (err) { status(err.message, 'err'); }
+    };
+    on('z16-logomode', 'change', (e) => logoSet('mode', e.target.value));
+    on('z16-logotext', 'input', (e) => { cfg.logo.text = e.target.value; save(); refresh(); });
+    on('z16-logosize', 'input', (e) => logoSet('size', parseInt(e.target.value, 10)));
+    on('z16-logoaccent', 'change', (e) => logoSet('accent', e.target.checked));
+    on('z16-logofile', 'change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      if (!/^image\//.test(f.type)) return status('That is not an image file.', 'err');
+      if (f.size > 5 * 1024 * 1024) return status('Source image is over 5 MB.', 'err');
+      storeBlob(f, 'upload:' + f.name);
+    });
+    // Remeber what the user typed instead of reading the box on click, so the page can't swap the URL.
+    let logoUrl = '';
+    on('z16-logourl', 'input', (e) => { logoUrl = e.target.value.trim(); });
+    on('z16-logofetch', 'click', async () => {
+      const url = logoUrl;
+      status('Downloading...');
+      try { await storeBlob(await fetchLogo(url), url); } catch (err) { status(err.message, 'err'); }
+    });
+    on('z16-logoclear', 'click', () => { cfg.logo.img = ''; cfg.logo.src = ''; cfg.logo.mode = ''; logoUrl = ''; $('z16-logourl').value = ''; save(); syncInputs(); refresh(); status('Cleared. Back to the default logo.'); });
+    on('z16-scan', 'change', (e) => themeSet('scan', e.target.checked));
+    // Banner color isn't part of presets, so changing it doesn't flip the preset to Custom.
+    const bannerSet = (v) => { cfg.theme.bannerText = v; save(); syncInputs(); refresh(); };
+    on('z16-bannermatch', 'change', (e) => bannerSet(e.target.checked ? '' : $('z16-bannertext').value));
+    on('z16-bannertext', 'input', (e) => bannerSet(e.target.value));
+
+    // Typewriter: toggling or changing settings replays so you can see the result.
+    const twSet = (k, v, replay) => { cfg.banner[k] = v; save(); syncInputs(); if (replay) typewriter(); };
+    on('z16-twon', 'change', (e) => twSet('type', e.target.checked, true));
+    on('z16-twcps', 'input', (e) => twSet('cps', parseInt(e.target.value, 10), false));
+    on('z16-twcps', 'change', () => typewriter());
+    on('z16-twcaret', 'change', (e) => twSet('caret', e.target.checked, true));
+    on('z16-twreplay', 'click', () => typewriter());
+
+    const ioStatus = (msg, kind) => { const s = $('z16-iostatus'); s.textContent = msg; s.className = 'z16-hint ' + kind; };
+    on('z16-export', 'click', async () => {
+      const io = $('z16-io');
+      const out = { z16theme: 1, theme: cfg.theme, logo: cfg.logo, banner: cfg.banner };
+      if ($('z16-exphosts').checked) {
+        // The page can read the box, so the firewall list never goes in it.
+        io.value = '';
+        out.hosts = cfg.hosts;
+        try { await navigator.clipboard.writeText(JSON.stringify(out, null, 1)); ioStatus('Copied to the clipboard, firewalls included.', 'ok'); }
+        catch (e) { ioStatus('The browser blocked clipboard access, so nothing was exported.', 'err'); }
+        return;
+      }
+      out.logo = Object.assign({}, cfg.logo, { src: '' }); // the logo's source URL can name an internal host
+      io.value = JSON.stringify(out, null, 1);
+      io.select();
+      try { await navigator.clipboard.writeText(io.value); ioStatus('Copied to the clipboard. No firewalls included.', 'ok'); }
+      catch (e) { ioStatus('No firewalls included. Copy the text above.', 'ok'); }
+    });
+    on('z16-import', 'click', () => {
+      const io = $('z16-io');
+      try {
+        const d = JSON.parse(io.value);
+        if (isObj(d.theme)) cfg.theme = cleanTheme(d.theme);
+        if (isObj(d.hosts)) cfg.hosts = Object.assign({}, cfg.hosts, cleanHosts(d.hosts));
+        if (isObj(d.banner)) cfg.banner = cleanBanner(d.banner);
+        if (isObj(d.logo)) cfg.logo = cleanLogo(d.logo);
+        save(); syncInputs(); refresh();
+        io.value = 'Imported.';
+      } catch (err) { io.value = 'That is not valid theme JSON.'; }
+    });
+
+    on('z16-mode', 'change', (e) => { cfg.global.mode = e.target.value; save(); refresh(); });
+    on('z16-int', 'input', (e) => { cfg.global.intensity = parseFloat(e.target.value); save(); refresh(); });
+    on('z16-sym', 'change', (e) => { cfg.global.symbols = e.target.checked; save(); refresh(); decorateStatus(); });
+    on('z16-stripe-cb', 'change', (e) => { cfg.global.stripe = e.target.checked; save(); refresh(); });
+    on('z16-keys-cb', 'change', (e) => { cfg.global.keys = e.target.checked; save(); });
+
+    syncInputs();
+    updateContrast();
+  }
+
+  // ================================================================
+  //  Navigation keys (main UI only, off by default)
+  // ================================================================
+  // These only change the page address after the #, the same thing that happens when you click a tab.
+  // Nothing here clicks, saves or commits.
+  const GO = {
+    d: ['Dashboard', 'dashboard'],
+    a: ['ACC', 'acc'],
+    t: ['Traffic logs', 'monitor', 'monitor/logs/traffic'],
+    h: ['Threat logs', 'monitor', 'monitor/logs/threat'],
+    p: ['Policies', 'policies', 'policies/security-rulebase'],
+    o: ['Objects', 'objects', 'objects/addresses'],
+    n: ['Network', 'network', 'network/interfaces'],
+    v: ['Device', 'device', 'device/setup']
+  };
+  let goUntil = 0;
+  const hideKeys = () => { const el = document.getElementById('z16-keys'); if (el) el.remove(); return !!el; };
+  function showKeys() {
+    const el = document.createElement('div');
+    el.id = 'z16-keys';
+    el.setAttribute('role', 'status');
+    el.textContent = Object.keys(GO).map((k) => `g ${k}   ${GO[k][0]}`).join('\n');
+    document.documentElement.appendChild(el);
+  }
+  const isTyping = (el) => !!(el && el.closest && (el.isContentEditable || el.closest('input,textarea,select,#z16-dm-panel')));
+  // ExtJS parks closed dialogs off screen or hides them, so check that one is really showing.
+  const dialogOpen = () => [...document.querySelectorAll('.x-window, body > .ext-el-mask')].some((el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && getComputedStyle(el).visibility !== 'hidden';
+  });
+  function onNavKey(e) {
+    if (!e.isTrusted || !cfg.global.keys || !active || !fpMain()) return;
+    if (e.key === 'Shift') return;
+    const armed = Date.now() < goUntil;
+    goUntil = 0;
+    const closed = hideKeys();
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || isTyping(e.target) || isTyping(document.activeElement) || dialogOpen()) return;
+    if (e.key === '?') { if (!closed) showKeys(); return; }
+    const k = e.key.toLowerCase();
+    if (armed && Object.prototype.hasOwnProperty.call(GO, k)) {
+      // Keep whichever vsys is selected. If the address doesn't look the way we expect, leave it alone.
+      const m = location.hash.match(/^#[\w-]+::([^:]*)/);
+      if (!m) return;
+      e.preventDefault(); e.stopPropagation();
+      const [, tab, page] = GO[k];
+      location.hash = `#${tab}::${m[1]}${page ? '::' + page : ''}`;
+    } else if (k === 'g') goUntil = Date.now() + 1500;
+  }
+  document.addEventListener('keydown', onNavKey, true);
+
+  // ===================================
+  //  Boot
+  // ===================================
+  function teardown() {
+    ['z16-panos-dark', 'z16-ui', 'z16-dm-btn', 'z16-dm-panel', 'z16-ribbon', 'z16-stripe', 'z16-envtab', 'z16-docs', 'z16-keys']
+      .forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
+    document.documentElement.classList.remove('z16-dark');
+    active = false;
+  }
+  function activate(kind) {
+    isLogin = kind === 'login';
+    active = true;
+    if (!isKnown()) remember(true);
+    refresh();
+    buildUi();
+    if (isLogin) {
+      // The banner can render a beat after load, so start typing once its <pre> exists.
+      const startTw = () => { const pre = document.querySelector('#motd pre'); if (pre && !pre.dataset.z16tw) { pre.dataset.z16tw = '1'; typewriter(); } };
+      startTw();
+      const obs = new MutationObserver(() => { stripYellow(); if (!document.getElementById('z16-devname')) renderLoginExtras(); startTw(); });
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(() => obs.disconnect(), 5000);
+    } else if (kind === 'docs') {
+      watchDocs();
+    } else {
+      if (kind === 'api') keepDarkBars();
+      watchPostLogin();
+    }
+  }
+  function giveUp() {
+    if (!active) return;
+    teardown();
+    if (!isPanPath) remember(false);
+  }
+
+  if (!isBlocked()) {
+    // Known firewall: style immediatly so there's no white flash, confirm after load.
+    if (isKnown()) { active = true; if (document.documentElement) refresh(); }
+
+    const start = () => {
+      if (fpLogin()) return activate('login');
+      if (fpApi()) return activate('api');
+      if (fpDocs()) return activate('docs');
+      if (!hasExtAssets()) return giveUp();
+      // ExtJS builds the header/footer after load; give it upto 15s to show up.
+      const started = Date.now();
+      const poll = setInterval(() => {
+        if (fpMain()) { clearInterval(poll); activate('main'); }
+        else if (Date.now() - started > 15000) { clearInterval(poll); giveUp(); }
+      }, 250);
+    };
+    // Userscript managers can start us late, and on a small page this event may have already fired.
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  }
+
+  if (mq && mq.addEventListener) mq.addEventListener('change', () => { if (active && cfg.global.mode === 'auto') refresh(); });
+
+  document.addEventListener('keydown', (e) => {
+    // On a Mac, Option changes the character, so check the physical key too.
+    if (active && e.altKey && e.shiftKey && (e.key === 'N' || e.key === 'n' || e.code === 'KeyN') && !isLogin) {
+      e.preventDefault();
+      cfg.global.mode = wantDark() ? 'light' : 'dark'; save(); refresh();
+    }
+  });
+
+  try {
+    GM_registerMenuCommand('Toggle dark mode', () => { if (!active) return; cfg.global.mode = wantDark() ? 'light' : 'dark'; save(); refresh(); });
+    GM_registerMenuCommand('Follow OS theme', () => { if (!active) return; cfg.global.mode = 'auto'; save(); refresh(); });
+    GM_registerMenuCommand(isBlocked() ? `Enable on ${HOST}` : `Disable on ${HOST}`, () => {
+      cfg.blocked = cfg.blocked || {};
+      if (isBlocked()) delete cfg.blocked[HOST]; else { cfg.blocked[HOST] = 1; remember(false); }
+      save(); location.reload();
+    });
+    GM_registerMenuCommand('Reset all settings', () => { cfg = JSON.parse(JSON.stringify(DEFAULTS)); save(); location.reload(); });
+  } catch (e) {}
+})();

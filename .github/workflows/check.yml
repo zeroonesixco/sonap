@@ -1,0 +1,39 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Syntax check
+        run: node --check sonap.user.js
+
+      - name: Script changes need a version bump
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE"...HEAD -- sonap.user.js; then
+            echo "Script unchanged, no bump needed."
+            exit 0
+          fi
+          version() { sed -n 's|^// @version[[:space:]]*||p' | head -n 1 | tr -d '[:space:]'; }
+          old=$(git show "$BASE:sonap.user.js" | version)
+          new=$(version < sonap.user.js)
+          echo "base: $old, this PR: $new"
+          if [ -z "$new" ] || [ "$old" = "$new" ] || [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)" != "$new" ]; then
+            echo "::error file=sonap.user.js::The script changed, so @version has to go up."
+            exit 1
+          fi
