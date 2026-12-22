@@ -20,6 +20,20 @@ Tested with Violentmonkey and Tampermonkey.
 2. Click the install link above and confirm.
 3. Open your firewall's login page and look for the ◐ button in the bottom right corner.
 
+If the link shows you a page of code instead of an install screen, copy this address:
+
+```
+https://raw.githubusercontent.com/zeroonesixco/sonap/main/sonap.user.js
+```
+
+Then paste it in by hand:
+
+- **Violentmonkey:** open the dashboard, click **+**, then **Install from URL**.
+- **Tampermonkey:** open the dashboard, go to the **Utilities** tab, paste it under **Import from URL** and click **Install**.
+
+If you get "Invalid script!", you probably copied the address of the GitHub page. The right one starts with `raw.githubusercontent.com`.
+
+In Chrome, Tampermonkey won't run any scripts until you allow it. Go to `chrome://extensions`, open Tampermonkey's **Details** and turn on **Allow User Scripts**. Older versions of Chrome use the **Developer mode** switch instead.
 
 ## Using it
 
