@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sonap
 // @namespace    https://zeroonesix.co
-// @version      1.2.0
+// @version      1.2.1
 // @description  Dark mode and custom login screens for the PAN-OS web UI. Unofficial.
 // @author       Zero One Six
 // @license      MIT
@@ -301,9 +301,9 @@
     #z16-dm-panel .z16-hint { font-size:11px; color:#8b93a0; margin:3px 0 4px; }
     #z16-dm-panel .z16-hint.err { color:#ff9b9b; }
     #z16-dm-panel .z16-hint.ok { color:#8fdc9f; }
-    #z16-dm-panel .z16-opt { display:flex; align-items:center; gap:6px; margin:6px 0; min-height:22px; }
-    #z16-dm-panel .z16-opt label { margin:0; }
-    #z16-dm-panel .z16-opt input { margin-left:auto; }
+    #z16-dm-panel .z16-opt { display:flex; flex-flow:row nowrap; align-items:center; gap:6px; margin:6px 0; min-height:22px; }
+    #z16-dm-panel .z16-opt label { flex:0 1 auto; margin:0; }
+    #z16-dm-panel .z16-opt input { flex:0 0 auto; margin-left:auto; }
     #z16-dm-panel .z16-q { flex:0 0 auto; width:16px; height:16px; padding:0; border-radius:50%; font:bold 10px/14px Arial,sans-serif; text-align:center; color:#aab4c0; cursor:help; }
     #z16-help { position:fixed; z-index:1; width:240px; padding:7px 10px; background:#2b3138; color:#eee; border:1px solid #475059; border-radius:6px;
       font-size:11px; line-height:1.45; box-shadow:0 4px 14px rgba(0,0,0,.5); pointer-events:none; }
@@ -921,6 +921,11 @@
         <button type="button" class="z16-icon" id="z16-close" title="Close (Esc)" aria-label="Close settings">✕</button>
       </div>
       <div class="z16-body">${device}${isLogin ? login : post}</div>`;
+    // Keep a copy of the styles in the panel. An older sonap running next to this one replaces the shared #z16-ui
+    // stylesheet with its own, which has no rules for newer rows.
+    const css = document.createElement('style');
+    css.textContent = UI_CSS;
+    panel.prepend(css);
     document.documentElement.appendChild(panel);
     document.documentElement.appendChild(btn);
 
@@ -2409,11 +2414,11 @@
     if (!charts.on && !acc.on) {
       hideJump();
       if (bridge.ready) bridge.send({ op: 'stop' });
-      const css = document.getElementById('z16-charts');
+      const css = document.getElementById('z16-chart-css');
       if (css) css.remove();
       return;
     }
-    putStyle('z16-charts', CHART_CSS);
+    putStyle('z16-chart-css', CHART_CSS);
     bridge.onmessage = onBridge;
     bridge.open((ok) => {
       if (!charts.on && !acc.on) return;
@@ -2460,7 +2465,22 @@
   // ===================================
   //  Boot
   // ===================================
+  // Two copies, say one per userscript manager, would fight over the same page. The first one to start marks the
+  // page and later ones stay out. Copies older than 1.2.1 don't know about the mark.
+  let mine = false;
+  function claim() {
+    const root = document.documentElement;
+    if (mine || !root) return true;
+    if (root.hasAttribute('data-z16-on')) {
+      console.warn('sonap is already running on this page, so this copy is staying off. Check your userscript managers for a second install.');
+      return false;
+    }
+    root.setAttribute('data-z16-on', '');
+    mine = true;
+    return true;
+  }
   function teardown() {
+    if (mine) { document.documentElement.removeAttribute('data-z16-on'); mine = false; }
     stopCharts();
     stopBoard();
     ['z16-panos-dark', 'z16-ui', 'z16-dm-btn', 'z16-dm-panel', 'z16-ribbon', 'z16-stripe', 'z16-envtab', 'z16-docs', 'z16-keys']
@@ -2469,6 +2489,7 @@
     active = false;
   }
   function activate(kind) {
+    if (!claim()) return;
     isLogin = kind === 'login';
     active = true;
     if (!isKnown()) remember(true);
@@ -2497,7 +2518,7 @@
 
   if (!isBlocked()) {
     // Known firewall: style immediatly so there's no white flash, confirm after load.
-    if (isKnown()) { active = true; if (document.documentElement) refresh(); }
+    if (isKnown() && claim()) { active = true; if (document.documentElement) refresh(); }
 
     const start = () => {
       if (fpLogin()) return activate('login');
