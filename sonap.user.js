@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sonap
 // @namespace    https://zeroonesix.co
-// @version      1.0.0
+// @version      1.1.1
 // @description  Dark mode and custom login screens for the PAN-OS web UI. Unofficial.
 // @author       Zero One Six
 // @license      MIT
@@ -15,6 +15,7 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
+// @grant        GM_addElement
 // @connect      *
 // @inject-into  content
 // @sandbox      DOM
@@ -52,7 +53,7 @@
     dr:      { label: 'DR',          color: '#8b6cff' }
   };
   const DEFAULTS = {
-    global: { mode: 'auto', intensity: 0.92, symbols: true, stripe: true, keys: false },
+    global: { mode: 'auto', intensity: 0.92, symbols: true, stripe: true, keys: false, charts: false },
     theme: Object.assign({ preset: 'midnight' }, PRESETS.midnight),
     hosts: {},
     // Custom logo lives outside the theme so switching presets doesnt wipe it.
@@ -60,7 +61,7 @@
     logo: { mode: '', text: '{name}', size: 30, accent: false, img: '', src: '' },
     // Login banner typewriter effect. cps = characters per second.
     banner: { type: false, cps: 40, caret: true },
-    ui: { open: {} } // which settings sections are expanded
+    ui: { open: {}, views: {} } // which settings sections are expanded, and the view picked for each chart
   };
   delete DEFAULTS.theme.label;
   const LOGO_MAX_BYTES = 256 * 1024;
@@ -123,7 +124,7 @@
 
   function cleanGlobal(v) {
     const d = DEFAULTS.global, g = Object.assign({}, d, v);
-    return { mode: oneOf(g.mode, ['auto', 'dark', 'light'], d.mode), intensity: clamp(g.intensity, 0.8, 1, d.intensity), symbols: !!g.symbols, stripe: !!g.stripe, keys: !!g.keys };
+    return { mode: oneOf(g.mode, ['auto', 'dark', 'light'], d.mode), intensity: clamp(g.intensity, 0.8, 1, d.intensity), symbols: !!g.symbols, stripe: !!g.stripe, keys: !!g.keys, charts: !!g.charts };
   }
   function cleanTheme(v) {
     const d = DEFAULTS.theme, t = Object.assign({}, d, v);
@@ -139,7 +140,7 @@
     if (isObj(v)) Object.keys(v).forEach((k) => {
       const h = v[k];
       if (k === '__proto__' || !isObj(h)) return;
-      out[k] = { name: str(h.name, ''), env: oneOf(h.env, Object.keys(ENVS), 'none'), envColor: hex(h.envColor, ''), ribbon: h.ribbon === undefined ? true : !!h.ribbon };
+      out[k] = { name: str(h.name, ''), env: oneOf(h.env, Object.keys(ENVS), 'none'), envColor: hex(h.envColor, ''), ribbon: h.ribbon === undefined ? true : !!h.ribbon, tapZone: str(h.tapZone, '').slice(0, 63) };
     });
     return out;
   }
@@ -170,7 +171,7 @@
       hosts: cleanHosts(c.hosts),
       logo: cleanLogo(c.logo),
       banner: cleanBanner(c.banner),
-      ui: { open: Object.assign({}, c.ui && c.ui.open) },
+      ui: { open: Object.assign({}, c.ui && c.ui.open), views: Object.assign({}, c.ui && c.ui.views) },
       known: Object.assign({}, c.known),     // hosts confirmed as PAN-OS
       blocked: Object.assign({}, c.blocked)  // hosts the user turned off
     };
@@ -181,7 +182,7 @@
     try { if (typeof GM_setValue === 'function') { GM_setValue('cfg', s); return; } } catch (e) {}
     try { localStorage.setItem('z16dm_cfg', s); } catch (e) {}
   }
-  const hostCfg = () => Object.assign({ name: '', env: 'none', envColor: '', ribbon: true }, cfg.hosts[HOST]);
+  const hostCfg = () => Object.assign({ name: '', env: 'none', envColor: '', ribbon: true, tapZone: '' }, cfg.hosts[HOST]);
   const setHost = (k, v) => { cfg.hosts[HOST] = Object.assign(hostCfg(), { [k]: v }); save(); };
   const envColor = (h) => h.envColor || (ENVS[h.env] || ENVS.none).color;
   const envLabel = (h) => (ENVS[h.env] || ENVS.none).label;
@@ -776,6 +777,7 @@
     const setv = (id, v) => { const e = $(id); if (e) { if (e.type === 'checkbox') e.checked = !!v; else e.value = v; } };
     setv('z16-name', h.name); setv('z16-env', h.env); setv('z16-envc', envColor(h) || '#888888'); setv('z16-ribbon-cb', h.ribbon);
     setv('z16-mode', g.mode); setv('z16-int', g.intensity); setv('z16-sym', g.symbols); setv('z16-stripe-cb', g.stripe); setv('z16-keys-cb', g.keys);
+    setv('z16-charts-cb', g.charts); setv('z16-tapzone', h.tapZone);
     setv('z16-preset', PRESETS[t.preset] ? t.preset : 'custom');
     if (t.preset !== 'classic') {
       setv('z16-bg', t.bg); setv('z16-bg2', t.bg2 || t.bg); setv('z16-solid', !t.bg2);
@@ -878,7 +880,7 @@
         <div class="z16-btns"><button type="button" id="z16-export">Export</button><button type="button" id="z16-import">Import</button></div>
         <label>Include firewalls <input type="checkbox" id="z16-exphosts"></label>
         <textarea id="z16-io" placeholder="Export fills this box. Paste a theme here, then Import." spellcheck="false"></textarea>
-        <div class="z16-hint" id="z16-iostatus">Include firewalls adds your saved hostnames, names and environments. That export goes to the clipboard only.</div>
+        <div class="z16-hint" id="z16-iostatus">Include firewalls adds your saved hostnames, names, environments and tap zones. That export goes to the clipboard only.</div>
       `);
     const post =
       sec('dark', 'Dark mode', `
@@ -893,6 +895,13 @@
       sec('keys', 'Keyboard', `
         <label>Navigation keys <input type="checkbox" id="z16-keys-cb"></label>
         <div class="z16-hint">Press g, then a letter, to jump around the main UI. Press ? for the list.</div>
+      `) +
+      sec('charts', 'Charts', `
+        <label>Modern dashboard charts <input type="checkbox" id="z16-charts-cb"></label>
+        <div class="z16-hint">Replaces the treemaps in Top Applications and Top High Risk Applications. Click an app to open its traffic log.</div>
+        <label>Tap zone <input type="text" id="z16-tapzone" maxlength="63" placeholder="none"></label>
+        <div class="z16-hint">Optional, for this firewall. If a tap zone logs sessions twice, enter its name to leave it out of the log search. The chart totals still include the tap traffic.</div>
+        <div class="z16-hint err" id="z16-chartstatus" role="status"></div>
       `);
 
     panel.innerHTML = `
@@ -906,6 +915,19 @@
     document.documentElement.appendChild(panel);
     document.documentElement.appendChild(btn);
 
+    // The panel floats over the page's own buttons, like a widget's close button. Keep clicks to ourselves.
+    const contain = (el) => ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'touchstart', 'touchend']
+      .forEach((ev) => el.addEventListener(ev, (e) => e.stopPropagation()));
+    contain(panel); contain(btn);
+    // The second half of a double click on ✕ would land on whatever was under the panel, so cover the spot briefly.
+    const shield = () => {
+      const r = panel.getBoundingClientRect(), s = document.createElement('div');
+      s.id = 'z16-shield';
+      contain(s);
+      s.style.cssText = `position:fixed;z-index:2147483647;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+      document.documentElement.appendChild(s);
+      setTimeout(() => s.remove(), 500);
+    };
     const toggle = (open) => {
       const show = open === undefined ? panel.style.display !== 'flex' : open;
       panel.style.display = show ? 'flex' : 'none';
@@ -917,7 +939,7 @@
     const trusted = (fn) => (e) => { if (e.isTrusted) fn(e); };
     btn.addEventListener('click', trusted(() => toggle()));
     panel.addEventListener('keydown', trusted((e) => { if (e.key === 'Escape') toggle(false); }));
-    panel.querySelector('#z16-close').addEventListener('click', trusted(() => toggle(false)));
+    panel.querySelector('#z16-close').addEventListener('click', trusted(() => { shield(); toggle(false); }));
     const secs = () => [...panel.querySelectorAll('details.z16-sec')];
     const saveOpen = () => { secs().forEach((d) => { cfg.ui.open[d.dataset.sec] = d.open; }); save(); };
     secs().forEach((d) => d.addEventListener('toggle', saveOpen));
@@ -1029,6 +1051,8 @@
     on('z16-sym', 'change', (e) => { cfg.global.symbols = e.target.checked; save(); refresh(); decorateStatus(); });
     on('z16-stripe-cb', 'change', (e) => { cfg.global.stripe = e.target.checked; save(); refresh(); });
     on('z16-keys-cb', 'change', (e) => { cfg.global.keys = e.target.checked; save(); });
+    on('z16-charts-cb', 'change', (e) => { cfg.global.charts = e.target.checked; save(); applyCharts(); });
+    on('z16-tapzone', 'input', (e) => { setHost('tapZone', e.target.value.trim()); chartStatus(); });
 
     syncInputs();
     updateContrast();
@@ -1084,10 +1108,644 @@
   }
   document.addEventListener('keydown', onNavKey, true);
 
+  // ==================================================================
+  //  Page bridge
+  // ==================================================================
+  // sonap runs apart from the page's own JavaScript, so it can't see ExtJS. This one function is copied into
+  // the page to read chart data and to run log searches through the stock search box. It can't use anything
+  // else in this file, and it is never handed your settings. It only goes in once a chart setting is on.
+  // Messages go both ways as JSON strings on DOM events.
+  function pageBridge(chan) {
+    'use strict';
+    const send = (m) => document.dispatchEvent(new CustomEvent(chan + '-out', { detail: JSON.stringify(m) }));
+    // Stale components stay registered, so callers also have to check that the element is on the page.
+    const comps = () => window.Ext.ComponentMgr.all.items.slice();
+    const domOf = (c) => { const e = c && (c.getEl ? c.getEl() : c.el); return (e && (e.dom || e)) || null; };
+    const shown = (el) => {
+      if (!el || !el.isConnected) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+    };
+    const clean = (t) => String(t || '').replace(/<[^>]*>/g, '').trim();
+    const norm = (t) => String(t).toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    // --- Dashboard treemaps ---
+    // The ACC has treemaps too, so go by the widget title. The component that owns the treemap has no title and
+    // no ownerCt, so start from the widget box around it. The title is a few levels up, on the portlet.
+    const KINDS = { 'Top Applications': 'top', 'Top High Risk Applications': 'risk' };
+    const kindOf = (host) => {
+      const box = host.closest('.dashboard_widget');
+      for (let p = box && box.id && window.Ext.getCmp(box.id); p; p = p.ownerCt) {
+        const t = clean(p.title);
+        if (t) { if (KINDS[t]) return KINDS[t]; break; }
+      }
+      const portlet = host.closest('.x-portlet');
+      const head = portlet && portlet.querySelector('.x-panel-header-text');
+      return (head && KINDS[clean(head.textContent)]) || '';
+    };
+    let nextId = 1;
+    const widgets = () => {
+      const byHost = new Map();
+      let unmatched = 0;
+      comps().forEach((c) => {
+        const jit = c.jitTreeMap;
+        if (!jit || !jit.canvas) return;
+        const el = jit.canvas.getElement();
+        // A refresh leaves the old treemap components registered, so skip any that are off the page.
+        if (!el || !el.isConnected) return;
+        const host = el.closest('.js_treemap');
+        if (!host) return;
+        const kind = kindOf(host);
+        if (!kind) { if (shown(host)) unmatched++; return; }
+        if (!host.hasAttribute('data-z16-host')) host.setAttribute('data-z16-host', String(nextId++));
+        const nodes = jit.graph && jit.graph.nodes;
+        const rows = nodes ? Object.values(nodes).map((n) => n && n.data && n.data.dataObject).filter((d) => d && d.app)
+          .map((d) => ({ app: d.app, risk: d['risk-of-app'], bytes: d.bytes, sessions: d.sessions, threats: d.nthreats })) : null;
+        byHost.set(host, { id: host.getAttribute('data-z16-host'), kind, rows });
+      });
+      return { list: [...byHost.values()], unmatched: /^#?(dashboard|$)/i.test(location.hash) ? unmatched : 0 };
+    };
+    let timer = null;
+    const tick = () => {
+      if (document.hidden) return;
+      try { send(Object.assign({ op: 'widgets' }, widgets())); } catch (e) { send({ op: 'fail', msg: String((e && e.message) || e) }); }
+    };
+
+    // --- Log search ---
+    let endJob = null;
+    const inside = (c, ct) => { for (let p = c; p; p = p.ownerCt) if (p === ct) return true; return false; };
+    const findLog = (type) => {
+      const want = 'monitorlogs' + norm(type);
+      const inputs = [...document.querySelectorAll('input[name="query"]')].filter(shown);
+      if (!inputs.length) return null;
+      const list = comps();
+      for (const input of inputs) {
+        const field = list.find((c) => typeof c.setValue === 'function' && domOf(c) === input);
+        for (let p = field; p; p = p.ownerCt) {
+          if (p.itemId && norm(p.itemId) === want) {
+            const grid = list.find((c) => typeof c.getStore === 'function' && typeof c.getView === 'function' && inside(c, p) && shown(domOf(c)));
+            if (grid) return { field, grid, store: grid.getStore() };
+          }
+        }
+      }
+      return null;
+    };
+    const jump = (m) => {
+      if (endJob) endJob();
+      const type = String(m.type), query = String(m.query), match = m.match || {};
+      const vsys = (location.hash.match(/^#[\w-]+::([^:]+)/) || [])[1] || 'vsys1';
+      let log = null, phase = 'find', since = Date.now(), loads = 0, before = '', emptySince = 0, dimmed = null;
+      const onLoad = () => { loads++; };
+      const count = () => log.store.getCount();
+      const sig = () => { const r = count() && log.store.getAt(0); return count() + ':' + (r ? r.id : ''); };
+      const filtered = () => {
+        for (let i = 0; i < Math.min(count(), 20); i++) {
+          const d = log.store.getAt(i).data || {};
+          // A column we can't read is no evidence either way, so only a readable mismatch counts.
+          if (Object.keys(match).some((k) => typeof d[k] === 'string' && d[k] !== match[k])) return false;
+        }
+        return true;
+      };
+      const poll = setInterval(() => { try { step(); } catch (e) { finish('timeout'); } }, 250);
+      const end = () => {
+        clearInterval(poll);
+        if (log) log.store.un('load', onLoad);
+        if (dimmed) dimmed.removeAttribute('data-z16-dim');
+        if (endJob === end) endJob = null;
+      };
+      const finish = (state) => { end(); send({ op: 'jump', state }); };
+      const step = () => {
+        const waited = Date.now() - since;
+        if (!location.hash.toLowerCase().includes('monitor/logs/' + type)) return finish('done'); // the user went elsewhere
+        if (phase === 'find') {
+          log = findLog(type);
+          if (log) { log.store.on('load', onLoad); phase = 'settle'; since = Date.now(); before = sig(); }
+          else if (waited > 30000) finish('timeout');
+        } else if (phase === 'settle') {
+          // A query sent during the first load gets overwritten by it. Wait for that load, for rows that
+          // were already there and are holding still, or for 12 seconds.
+          if (sig() !== before) { before = sig(); if (!loads) since = Date.now(); }
+          if (!(loads || (count() && waited > 1000) || waited > 12000)) return;
+          loads = 0; before = sig(); phase = 'wait'; since = Date.now();
+          dimmed = domOf(log.grid);
+          dimmed.setAttribute('data-z16-dim', '1');
+          send({ op: 'jump', state: 'filtering' });
+          log.field.setValue(query);
+          log.field.fireEvent('specialkey', log.field, { getKey: () => 13, stopEvent() {}, preventDefault() {} });
+        } else {
+          if (waited > 30000) return finish('timeout');
+          if (!loads && sig() === before) return;
+          if (count()) { emptySince = 0; if (filtered()) finish('done'); return; }
+          // No rows can be the real answer or a grid that is still being cleared, so give it a moment.
+          if (!emptySince) emptySince = Date.now();
+          if (loads && Date.now() - emptySince > 2000) finish('done');
+        }
+      };
+      endJob = end;
+      send({ op: 'jump', state: 'opening' });
+      location.hash = `#monitor::${vsys}::monitor/logs/${type}`;
+    };
+
+    document.addEventListener(chan + '-in', (e) => {
+      let m;
+      try { m = JSON.parse(e.detail); } catch (err) { return; }
+      if (m.op === 'ping') send({ op: 'ready' });
+      else if (m.op === 'start') { clearInterval(timer); timer = setInterval(tick, 1000); tick(); }
+      else if (m.op === 'jump') { try { jump(m); } catch (err) { if (endJob) endJob(); send({ op: 'jump', state: 'timeout' }); } }
+      else if (m.op === 'stop') {
+        clearInterval(timer);
+        if (endJob) endJob();
+        document.querySelectorAll('[data-z16-host]').forEach((el) => el.removeAttribute('data-z16-host'));
+      }
+    });
+    send({ op: 'ready' });
+  }
+
+  // The page can see and forge these messages, so treat what comes back as untrusted data.
+  const bridge = {
+    chan: 'z16-' + Math.random().toString(36).slice(2), ready: false, onmessage: null,
+    send(m) { document.dispatchEvent(new CustomEvent(this.chan + '-in', { detail: JSON.stringify(m) })); },
+    // Calls back with true once the page side answers, or false if the page's CSP keeps it out.
+    open(cb) {
+      if (this.ready) return cb(true);
+      if (!this.listening) {
+        this.listening = true;
+        document.addEventListener(this.chan + '-out', (e) => {
+          let m;
+          try { m = JSON.parse(e.detail); } catch (err) { return; }
+          if (!isObj(m)) return;
+          if (m.op === 'ready') this.ready = true; else if (this.onmessage) this.onmessage(m);
+        });
+      }
+      const code = `(${pageBridge})(${JSON.stringify(this.chan)});`;
+      try {
+        const s = document.createElement('script');
+        s.textContent = code;
+        document.documentElement.appendChild(s);
+        s.remove();
+      } catch (e) {}
+      if (this.ready) return cb(true);
+      try { if (typeof GM_addElement === 'function') GM_addElement(document.documentElement, 'script', { textContent: code }); } catch (e) {}
+      const t0 = Date.now();
+      const wait = setInterval(() => {
+        if (!this.ready && Date.now() - t0 < 2000) return;
+        clearInterval(wait);
+        cb(this.ready);
+      }, 100);
+    }
+  };
+
+  // ==================================================================
+  //  Chart pieces
+  // ==================================================================
+  // These sit inside <body>, which dark mode inverts, so every color here is the light-mode one.
+  const CHART_CSS = `
+    .z16-ch, .z16-ch *, #z16-tip, #z16-jump, #z16-jump * { box-sizing:border-box !important; }
+    .z16-ch { position:relative; width:100%; height:300px; padding:4px 8px 6px; background:#fff; color:#1f262e; font:12px/1.3 Arial,sans-serif;
+      text-align:left; overflow:hidden; display:flex; flex-direction:column; }
+    .z16-ch.z16-ch-stock { height:30px; }
+    .z16-ch-ctl { display:flex; flex:0 0 22px; align-items:center; gap:8px; white-space:nowrap; }
+    .z16-ch-views { margin-left:auto; }
+    .z16-seg { display:inline-flex; border:1px solid #aab2bc; border-radius:5px; overflow:hidden; }
+    .z16-ch button, #z16-jump button { margin:0; padding:0 7px; height:20px; border:0; background:#fff; color:#3d4752; font:11px/20px Arial,sans-serif; cursor:pointer; }
+    .z16-seg button + button { border-left:1px solid #aab2bc; }
+    .z16-ch button.z16-solo, #z16-jump button { border:1px solid #aab2bc; border-radius:5px; line-height:18px; }
+    .z16-ch button:hover, #z16-jump button:hover { background:#eef1f5; }
+    .z16-ch button[aria-pressed=true] { background:#dbe8f8; color:#0d3b70; font-weight:bold; }
+    .z16-ch-body { flex:1 1 auto; min-height:0; padding-top:4px; overflow:hidden; }
+    .z16-ch-empty { padding-top:100px; text-align:center; color:#56606c; }
+    .z16-row { display:grid; grid-template-columns:18px minmax(70px,34%) 1fr 62px; align-items:center; gap:8px; height:23px; padding:0 4px; border-radius:4px; }
+    .z16-row[role=button], .z16-dot, .z16-map.z16-over { cursor:pointer; }
+    .z16-row[role=button]:hover { background:#eef1f5; }
+    .z16-row-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .z16-row-val { text-align:right; font-variant-numeric:tabular-nums; }
+    .z16-row-bar { height:10px; }
+    .z16-row-bar i { display:block; height:100%; min-width:2px; background:#2a78d6; border-radius:0 4px 4px 0; }
+    .z16-row-other { color:#56606c; }
+    .z16-chip { display:inline-block; min-width:18px; height:16px; padding:0 4px; border-radius:4px; font:bold 11px/16px Arial,sans-serif; text-align:center; }
+    .z16-ch :focus-visible, #z16-jump :focus-visible { outline:2px solid #0b65c2; outline-offset:-2px; }
+    .z16-map { display:block; }
+    .z16-map text { font:11px Arial,sans-serif; fill:#1f262e; pointer-events:none; }
+    .z16-map .z16-ax { fill:#56606c; font-size:10px; }
+    .z16-map .z16-grid { stroke:#e3e7ec; stroke-width:1; }
+    .z16-map .z16-lead { stroke:#8b949f; stroke-width:1; }
+    .z16-map .z16-dot { outline:none; }
+    .z16-map .z16-dot text { font-weight:bold; font-size:10px; text-anchor:middle; }
+    .z16-map .z16-dot:focus-visible circle, .z16-map .z16-dot.z16-hot circle { stroke:#0b65c2; stroke-width:3; }
+    #z16-tip { position:fixed; z-index:20000; pointer-events:none; max-width:280px; padding:7px 10px; background:#fff; color:#1f262e; border:1px solid #aab2bc;
+      border-radius:6px; font:12px/1.5 Arial,sans-serif; box-shadow:0 3px 10px rgba(0,0,0,.2); white-space:pre-line; overflow-wrap:anywhere; }
+    #z16-jump { position:fixed; z-index:20000; transform:translateX(-50%); display:flex; align-items:center; gap:8px; max-width:440px; padding:9px 14px;
+      background:#fff; color:#1f262e; border:1px solid #aab2bc; border-radius:6px; font:13px/1.4 Arial,sans-serif; box-shadow:0 3px 10px rgba(0,0,0,.2); }
+    [data-z16-dim] { opacity:.35 !important; pointer-events:none !important; }
+    /* Never display:none here. The treemap measures itself on refresh and comes back blank. */
+    .z16-stock-off { visibility:hidden !important; position:absolute !important; pointer-events:none !important; width:var(--z16-w) !important; margin-top:-300px !important; }
+    .z16-stock-off * { visibility:hidden !important; pointer-events:none !important; }
+  `;
+  // One warm ramp, light to dark. The number or word is always there too. [background, text]
+  const RISK = { 1: ['#e3e7ec', '#1f262e'], 2: ['#f6dfae', '#1f262e'], 3: ['#f3b568', '#1f262e'], 4: ['#c2410c', '#ffffff'], 5: ['#8f1212', '#ffffff'], '?': ['#ffffff', '#1f262e'] };
+  const SEVERITY = { info: RISK[1], low: RISK[2], med: RISK[3], high: RISK[4], crit: RISK[5] };
+  const isUnknownApp = (app) => /^unknown-(tcp|udp|p2p)$/i.test(app);
+  const riskOf = (r) => (isUnknownApp(r.app) || !r.risk ? '?' : String(r.risk));
+
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const mkSvg = (tag, attrs, text) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    Object.keys(attrs || {}).forEach((k) => e.setAttribute(k, attrs[k]));
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  // label is a RISK or SEVERITY key.
+  function chip(label) {
+    const [bg, fg] = RISK[label] || SEVERITY[label] || RISK['?'];
+    const e = mk('span', 'z16-chip', label);
+    e.style.backgroundColor = bg; e.style.color = fg;
+    if (bg === '#ffffff') e.style.boxShadow = 'inset 0 0 0 1px #56606c';
+    return e;
+  }
+  function scaled(n, units, sep) {
+    let i = 0;
+    // 999.95 would round up to "1000.0", so step to the next unit a little early.
+    while (n >= (i ? 999.95 : 999.5) && i < units.length - 1) { n /= 1000; i++; }
+    return (i ? n.toFixed(1).replace(/\.0$/, '') : String(Math.round(n))) + (units[i] ? sep + units[i] : '');
+  }
+  const fmtBytes = (n) => scaled(n, ['B', 'KB', 'MB', 'GB', 'TB'], ' ');
+  const fmtCount = (n) => scaled(n, ['', 'k', 'M', 'G'], '');
+
+  function hideTip() { const t = document.getElementById('z16-tip'); if (t) t.remove(); }
+  function showTip(text, x, y) {
+    let t = document.getElementById('z16-tip');
+    if (!t) { t = mk('div'); t.id = 'z16-tip'; document.body.appendChild(t); }
+    if (t.textContent !== text) t.textContent = text;
+    const r = t.getBoundingClientRect();
+    t.style.left = Math.max(4, x + 14 + r.width > innerWidth ? x - r.width - 10 : x + 14) + 'px';
+    t.style.top = Math.max(4, Math.min(y + 14, innerHeight - r.height - 4)) + 'px';
+  }
+  // Only real input counts, same as the settings panel.
+  const onReal = (el, ev, fn) => el.addEventListener(ev, (e) => { if (e.isTrusted) fn(e); });
+  function onActivate(el, fn) {
+    onReal(el, 'keydown', (e) => {
+      if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return;
+      e.preventDefault(); e.stopPropagation();
+      fn();
+    });
+  }
+  // Ranked bar row. o: { chip, name, frac, value, tip, onPick }. Leave out frac for no bar, onPick for no click.
+  function barRow(o) {
+    const row = mk('div', 'z16-row' + (o.onPick ? '' : ' z16-row-other'));
+    row.appendChild(o.chip ? chip(o.chip) : mk('span'));
+    row.appendChild(mk('span', 'z16-row-name', o.name));
+    const bar = mk('span', 'z16-row-bar');
+    if (o.frac !== undefined) { const i = mk('i'); i.style.width = `${Math.min(100, o.frac * 100)}%`; bar.appendChild(i); }
+    row.appendChild(bar);
+    row.appendChild(mk('span', 'z16-row-val', o.value));
+    row.addEventListener('mousemove', (e) => showTip(o.tip, e.clientX, e.clientY));
+    row.addEventListener('mouseleave', hideTip);
+    if (o.onPick) {
+      row.dataset.key = o.name;
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.setAttribute('aria-label', o.tip.replace(/\n/g, ', '));
+      row.addEventListener('focus', () => { if (row.matches(':focus-visible')) { const r = row.getBoundingClientRect(); showTip(o.tip, r.left + r.width / 2, r.bottom - 10); } });
+      row.addEventListener('blur', hideTip);
+      onReal(row, 'click', o.onPick);
+      onActivate(row, o.onPick);
+    }
+    return row;
+  }
+
+  // ==================================================================
+  //  Jump to a log with a query
+  // ==================================================================
+  // Quotes and parentheses would change what the query means.
+  const queryOk = (v) => typeof v === 'string' && !!v.trim() && !/['"()\\\x00-\x1f]/.test(v);
+  let jumpTimer = null, lastJump = null;
+  function hideJump() { clearTimeout(jumpTimer); const e = document.getElementById('z16-jump'); if (e) e.remove(); }
+  function jumpNote(text, o) {
+    hideJump();
+    const e = mk('div');
+    e.id = 'z16-jump';
+    e.setAttribute('role', 'status');
+    e.appendChild(mk('span', '', text));
+    const button = (label, fn) => { const b = mk('button', '', label); b.type = 'button'; onReal(b, 'click', fn); e.appendChild(b); };
+    if (o && o.retry) button('Retry', () => { hideJump(); if (lastJump) bridge.send(lastJump); });
+    if (o && (o.retry || o.close)) button('Close', hideJump);
+    const grid = document.querySelector('[data-z16-dim]');
+    const r = grid ? grid.getBoundingClientRect() : { left: 0, width: innerWidth, top: innerHeight / 3 };
+    e.style.left = `${r.left + r.width / 2}px`;
+    e.style.top = `${r.top + 60}px`;
+    document.body.appendChild(e);
+    if (o && o.close) jumpTimer = setTimeout(hideJump, 8000);
+  }
+  // match holds the column values that prove the grid is showing filtered rows.
+  function jumpToLog(type, query, match) {
+    lastJump = { op: 'jump', type, query, match };
+    hideTip();
+    bridge.send(lastJump);
+  }
+  function onJump(state) {
+    if (state === 'opening') jumpNote('Opening logs...');
+    else if (state === 'filtering') jumpNote('Filtering...');
+    else if (state === 'timeout') jumpNote('The filtered rows did not show up in time.', { retry: true });
+    else if (state === 'done') hideJump();
+  }
+
+  // ==================================================================
+  //  Modern dashboard charts
+  // ==================================================================
+  const VIEWS = { bars: 'Bars', map: 'Map', stock: 'Stock' };
+  const METRICS = { bytes: 'Bytes', sessions: 'Sessions', threats: 'Threats' };
+  const WIDGETS = { top: 'Top Applications', risk: 'Top High Risk Applications' };
+  const chartState = { top: { metric: 'bytes', risky: false }, risk: { metric: 'bytes', risky: false } };
+  const charts = { on: false, fails: 0, boxes: new Map(), error: '', misses: 0 };
+
+  function cleanRows(rows) {
+    const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+    return rows.slice(0, 1000).filter((r) => isObj(r) && (typeof r.app === 'string') && r.app.trim()).map((r) => ({
+      app: r.app.slice(0, 200), risk: Math.min(5, Math.round(num(r.risk))), bytes: num(r.bytes), sessions: num(r.sessions), threats: num(r.threats)
+    }));
+  }
+  const appTip = (r) => [
+    `${r.app}`, riskOf(r) === '?' ? 'Risk: unidentified' : `Risk: ${r.risk}`, `Bytes: ${fmtBytes(r.bytes)}`, `Sessions: ${fmtCount(r.sessions)}`,
+    `Bytes per session: ${r.sessions ? fmtBytes(r.bytes / r.sessions) : 'n/a'}`, `Threats: ${fmtCount(r.threats)}`
+  ].join('\n');
+
+  function openApp(app) {
+    if (!queryOk(app)) return jumpNote('That name has quotes or parentheses in it, so it can\'t be searched safely.', { close: true });
+    let q = `( app eq ${app} ) and ( receive_time in last-hour )`;
+    const zone = hostCfg().tapZone;
+    // The panel flags a zone name we can't use, and it is left out here.
+    if (zone && queryOk(zone)) q += ` and ( zone.src neq ${/\s/.test(zone) ? `'${zone}'` : zone} )`;
+    jumpToLog('traffic', q, { app });
+  }
+
+  function drawBars(body, rows, metric) {
+    const fmt = metric === 'bytes' ? fmtBytes : fmtCount;
+    const sorted = rows.filter((r) => r[metric] > 0).sort((a, b) => b[metric] - a[metric] || (a.app < b.app ? -1 : 1));
+    if (!sorted.length) return body.appendChild(mk('div', 'z16-ch-empty', `No ${METRICS[metric].toLowerCase()} to show in this window.`));
+    sorted.slice(0, 10).forEach((r) => body.appendChild(barRow({
+      chip: riskOf(r), name: r.app, frac: r[metric] / sorted[0][metric], value: fmt(r[metric]), tip: appTip(r), onPick: () => openApp(r.app)
+    })));
+    const rest = sorted.slice(10);
+    if (!rest.length) return;
+    const sum = rest.reduce((n, r) => n + r[metric], 0);
+    const name = `Other (${rest.length} app${rest.length === 1 ? '' : 's'})`;
+    body.appendChild(barRow({ name, value: fmt(sum), tip: `${name}\n${METRICS[metric]}: ${fmt(sum)}` }));
+  }
+
+  function drawMap(body, rows, W, H) {
+    const R = 8, L = 52, T = 10, X1 = W - 14, Y1 = H - 32;
+    // A log scale has no zero, so anything below 1 sits on 1.
+    const lg = (v) => Math.log10(Math.max(1, v));
+    const axis = (key, from, to) => {
+      const v = rows.map((r) => lg(r[key]));
+      let lo = Math.min(...v) - 0.15, hi = Math.max(...v) + 0.15;
+      if (Math.floor(hi) - Math.ceil(lo) < 1) { lo = Math.floor(lo + 0.15); hi = Math.max(lo + 1, Math.ceil(hi - 0.15)); }
+      const ticks = [];
+      for (let t = Math.max(0, Math.ceil(lo)); t <= hi; t++) ticks.push(t);
+      return { at: (n) => from + ((n - lo) / (hi - lo)) * (to - from), ticks };
+    };
+    const x = axis('sessions', L + R, X1 - R), y = axis('bytes', Y1 - R, T + R);
+    const svg = mkSvg('svg', { class: 'z16-map', width: W, height: H, role: 'group', 'aria-label': 'Apps by sessions and bytes, log scales' });
+    x.ticks.forEach((t) => {
+      const px = x.at(t);
+      svg.append(mkSvg('line', { class: 'z16-grid', x1: px, x2: px, y1: T, y2: Y1 }), mkSvg('text', { class: 'z16-ax', x: px, y: Y1 + 13, 'text-anchor': 'middle' }, fmtCount(10 ** t)));
+    });
+    y.ticks.forEach((t) => {
+      const py = y.at(t);
+      svg.append(mkSvg('line', { class: 'z16-grid', x1: L, x2: X1, y1: py, y2: py }), mkSvg('text', { class: 'z16-ax', x: L - 5, y: py + 3, 'text-anchor': 'end' }, fmtBytes(10 ** t)));
+    });
+    svg.append(mkSvg('text', { class: 'z16-ax', x: (L + X1) / 2, y: H - 5, 'text-anchor': 'middle' }, 'Sessions'),
+      mkSvg('text', { class: 'z16-ax', transform: `translate(9 ${(T + Y1) / 2}) rotate(-90)`, 'text-anchor': 'middle' }, 'Bytes'));
+
+    // Quiet apps pile up in the low corner. Biggest first, nudge each dot to the nearest free spot close by
+    // and draw a short line back to where it belongs. If nothing is free it stays put and overlaps.
+    const dots = [];
+    const free = (px, py) => dots.every((d) => Math.hypot(d.x - px, d.y - py) >= R * 2 + 1);
+    rows.slice().sort((a, b) => b.bytes - a.bytes || (a.app < b.app ? -1 : 1)).forEach((r) => {
+      const tx = x.at(lg(r.sessions)), ty = y.at(lg(r.bytes));
+      let px = tx, py = ty;
+      if (!free(px, py)) {
+        search: for (let rad = 6; rad <= 90; rad += 6) {
+          for (let a = 0; a < 24; a++) {
+            const cx = tx + rad * Math.cos(a * Math.PI / 12), cy = ty + rad * Math.sin(a * Math.PI / 12);
+            if (cx >= L + R && cx <= X1 - R && cy >= T + R && cy <= Y1 - R && free(cx, cy)) { px = cx; py = cy; break search; }
+          }
+        }
+      }
+      dots.push({ r, x: px, y: py, tx, ty });
+    });
+    dots.forEach((d) => { if (Math.hypot(d.x - d.tx, d.y - d.ty) > 3) svg.appendChild(mkSvg('line', { class: 'z16-lead', x1: d.tx, y1: d.ty, x2: d.x, y2: d.y })); });
+    // Smallest first, so the big ones end up on top.
+    dots.slice().reverse().forEach((d) => {
+      const risk = riskOf(d.r), [bg, fg] = RISK[risk];
+      const g = mkSvg('g', { class: 'z16-dot', tabindex: 0, role: 'button', 'aria-label': appTip(d.r).replace(/\n/g, ', ') });
+      g.dataset.key = d.r.app;
+      const num = mkSvg('text', { x: d.x, y: d.y + 3.5 }, risk);
+      num.style.fill = fg;
+      g.append(mkSvg('circle', { cx: d.x, cy: d.y, r: R, fill: bg, stroke: risk === '?' || risk === '1' ? '#56606c' : '#ffffff', 'stroke-width': 1 }), num);
+      g.addEventListener('focus', () => { if (g.matches(':focus-visible')) { const b = svg.getBoundingClientRect(); showTip(appTip(d.r), b.left + d.x, b.top + d.y); } });
+      g.addEventListener('blur', hideTip);
+      onActivate(g, () => openApp(d.r.app));
+      d.g = g;
+      svg.appendChild(g);
+    });
+
+    const by = (k, n) => dots.slice().sort((a, b) => b.r[k] - a.r[k]).slice(0, n);
+    const taken = dots.map((d) => [d.x - R, d.y - R, d.x + R, d.y + R]);
+    new Set([...by('bytes', 8), ...by('sessions', 5)]).forEach((d) => {
+      const name = d.r.app.length > 24 ? d.r.app.slice(0, 23) + '…' : d.r.app;
+      const w = name.length * 6.2, h = 11;
+      const spot = [[d.x + R + 3, d.y - h / 2], [d.x - R - 3 - w, d.y - h / 2], [d.x - w / 2, d.y - R - h - 2], [d.x - w / 2, d.y + R + 2]].find(([lx, ly]) =>
+        lx >= L && lx + w <= W && ly >= 0 && ly + h <= Y1 && taken.every((t) => lx + w < t[0] || lx > t[2] || ly + h < t[1] || ly > t[3]));
+      if (!spot) return;
+      taken.push([spot[0], spot[1], spot[0] + w, spot[1] + h]);
+      svg.appendChild(mkSvg('text', { x: spot[0], y: spot[1] + 9 }, name));
+    });
+
+    // The hit area is "closest dot within 16px", so crowded dots don't cover each other up.
+    let hot = null;
+    const nearest = (e) => {
+      const b = svg.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
+      let best = null, dist = 16;
+      dots.forEach((d) => { const n = Math.hypot(d.x - mx, d.y - my); if (n <= dist) { dist = n; best = d; } });
+      return best;
+    };
+    const heat = (d) => {
+      if (d === hot) return;
+      if (hot) hot.g.classList.remove('z16-hot');
+      hot = d;
+      if (d) d.g.classList.add('z16-hot'); else hideTip();
+      svg.classList.toggle('z16-over', !!d);
+    };
+    svg.addEventListener('mousemove', (e) => { const d = nearest(e); heat(d); if (d) showTip(appTip(d.r), e.clientX, e.clientY); });
+    svg.addEventListener('mouseleave', () => heat(null));
+    onReal(svg, 'click', (e) => { const d = nearest(e); if (d) openApp(d.r.app); });
+    body.appendChild(svg);
+  }
+
+  function segment(label, map, current, pick) {
+    const s = mk('span', 'z16-seg');
+    s.setAttribute('role', 'group');
+    s.setAttribute('aria-label', label);
+    Object.keys(map).forEach((k) => {
+      const b = mk('button', '', map[k]);
+      b.type = 'button';
+      b.dataset.key = `${label}:${k}`;
+      b.setAttribute('aria-pressed', String(k === current));
+      onReal(b, 'click', () => pick(k));
+      s.appendChild(b);
+    });
+    return s;
+  }
+
+  const viewOf = (kind) => oneOf(cfg.ui.views[kind], Object.keys(VIEWS), 'bars');
+  function drawWidget(w) {
+    const view = viewOf(w.kind), st = chartState[w.kind];
+    // Redrawing drops keyboard focus, so put it back on the same thing afterwards.
+    const had = w.box.contains(document.activeElement) ? document.activeElement.dataset.key : '';
+    hideTip();
+    w.box.textContent = '';
+    w.box.classList.toggle('z16-ch-stock', view === 'stock');
+    w.host.classList.toggle('z16-stock-off', view !== 'stock');
+    w.width = w.box.clientWidth;
+    if (w.width) w.host.style.setProperty('--z16-w', `${w.width}px`);
+
+    const redraw = () => guardCharts(() => drawWidget(w));
+    const ctl = mk('div', 'z16-ch-ctl');
+    if (view === 'bars') ctl.appendChild(segment('Metric', METRICS, st.metric, (k) => { st.metric = k; redraw(); }));
+    if (view !== 'stock' && w.kind === 'top') {
+      const b = mk('button', 'z16-solo', 'Risk 4+');
+      b.type = 'button';
+      b.dataset.key = 'risky';
+      b.title = 'Only apps with risk 4 or 5, plus unidentified ones';
+      b.setAttribute('aria-pressed', String(st.risky));
+      onReal(b, 'click', () => { st.risky = !st.risky; redraw(); });
+      ctl.appendChild(b);
+    }
+    const views = segment('View', VIEWS, view, (k) => { cfg.ui.views[w.kind] = k; save(); redraw(); });
+    views.classList.add('z16-ch-views');
+    ctl.appendChild(views);
+    w.box.appendChild(ctl);
+
+    if (view !== 'stock') {
+      const body = mk('div', 'z16-ch-body');
+      w.box.appendChild(body);
+      const risky = w.kind === 'top' && st.risky;
+      const rows = risky ? w.rows.filter((r) => r.risk >= 4 || riskOf(r) === '?') : w.rows;
+      if (!rows.length) body.appendChild(mk('div', 'z16-ch-empty', risky ? 'No apps at risk 4 or higher in this window.' : 'No apps to show in this window.'));
+      else if (view === 'bars') drawBars(body, rows, st.metric);
+      else if (w.width > 120) drawMap(body, rows, w.width - 16, 264);
+    }
+    if (had) { const f = [...w.box.querySelectorAll('[data-key]')].find((e) => e.dataset.key === had); if (f) f.focus(); }
+  }
+
+  function dropWidget(id) {
+    const w = charts.boxes.get(id);
+    if (!w) return;
+    w.ro.disconnect();
+    w.box.remove();
+    w.host.classList.remove('z16-stock-off');
+    w.host.style.removeProperty('--z16-w');
+    charts.boxes.delete(id);
+  }
+  function dropAll() { [...charts.boxes.keys()].forEach(dropWidget); hideTip(); }
+
+  // Anything that throws takes our UI down and leaves the stock one. A widget caught halfway through a rebuild
+  // recovers on the next pass, but three misses in a row turn the charts off until the setting is flipped.
+  function chartsFailed(msg) {
+    dropAll();
+    if (++charts.fails < 3) return;
+    stopCharts();
+    charts.error = `Charts stopped, showing the stock ones (${String(msg).slice(0, 120)}).`;
+    chartStatus();
+  }
+  function guardCharts(fn) { try { fn(); return true; } catch (e) { chartsFailed((e && e.message) || e); return false; } }
+
+  function syncWidgets(list) {
+    const seen = new Set();
+    list.slice(0, 20).forEach((it) => {
+      if (!isObj(it) || !WIDGETS[it.kind] || !/^\d+$/.test(it.id)) return;
+      const host = document.querySelector(`[data-z16-host="${it.id}"]`);
+      if (!host) return;
+      seen.add(it.id);
+      let w = charts.boxes.get(it.id);
+      if (w && (w.host !== host || w.kind !== it.kind)) { dropWidget(it.id); w = null; }
+      const raw = JSON.stringify(it.rows);
+      const fresh = !w;
+      if (!w) {
+        const box = mk('div', 'z16-ch');
+        box.setAttribute('role', 'group');
+        box.setAttribute('aria-label', WIDGETS[it.kind]);
+        w = { box, host, kind: it.kind, rows: [], raw: '', width: 0 };
+        const mine = w;
+        w.ro = new ResizeObserver(() => { if (mine.box.clientWidth && mine.box.clientWidth !== mine.width) guardCharts(() => drawWidget(mine)); });
+        charts.boxes.set(it.id, w);
+      }
+      if (w.box.nextElementSibling !== host) host.before(w.box);
+      if (fresh) w.ro.observe(w.box);
+      // rows is null while the treemap is being rebuilt. Keep the last picture until it's back.
+      const changed = Array.isArray(it.rows) && raw !== w.raw;
+      if (changed) { w.raw = raw; w.rows = cleanRows(it.rows); }
+      if (fresh || changed || host.classList.contains('z16-stock-off') !== (viewOf(w.kind) !== 'stock')) drawWidget(w);
+    });
+    [...charts.boxes.keys()].forEach((id) => { if (!seen.has(id)) dropWidget(id); });
+  }
+
+  function onBridge(m) {
+    if (!charts.on) return;
+    if (m.op === 'widgets' && Array.isArray(m.list)) { 
+      if (guardCharts(() => syncWidgets(m.list))) charts.fails = 0;
+      // Treemaps on the dashboard but none we know. Allow a few passes, a widget can be halfway through a rebuild.
+      const was = charts.misses >= 3;
+      charts.misses = !m.list.length && m.unmatched > 0 ? charts.misses + 1 : 0;
+      if (was !== charts.misses >= 3) chartStatus();
+    }
+    else if (m.op === 'fail') chartsFailed(m.msg);
+    else if (m.op === 'jump') onJump(m.state);
+  }
+  function startCharts() {
+    if (charts.on) return;
+    charts.on = true; charts.fails = 0; charts.error = '';
+    putStyle('z16-charts', CHART_CSS);
+    bridge.onmessage = onBridge;
+    bridge.open((ok) => {
+      if (!charts.on) return;
+      if (ok) return bridge.send({ op: 'start' });
+      stopCharts();
+      charts.error = 'This page blocked the chart code (CSP), so the stock charts stay.';
+      chartStatus();
+    });
+  }
+  function stopCharts() {
+    if (!charts.on) return;
+    charts.on = false; charts.misses = 0;
+    dropAll();
+    hideJump();
+    if (bridge.ready) bridge.send({ op: 'stop' });
+    const css = document.getElementById('z16-charts');
+    if (css) css.remove();
+  }
+  function applyCharts() {
+    charts.error = '';
+    if (cfg.global.charts && active && fpMain()) startCharts(); else stopCharts();
+    chartStatus();
+  }
+  function chartStatus() {
+    const s = $('z16-chartstatus');
+    if (!s) return;
+    const zone = hostCfg().tapZone;
+    const msg = charts.error ||
+      (charts.misses >= 3 ? 'There are treemaps on this dashboard, but none has a title sonap knows, so the stock charts stay.' : '') ||
+      (zone && !queryOk(zone) ? 'That zone name has quotes or parentheses in it, so it is left out of searches.' : '');
+    s.textContent = msg;
+    s.style.display = msg ? '' : 'none';
+  }
+
   // ===================================
   //  Boot
   // ===================================
   function teardown() {
+    stopCharts();
     ['z16-panos-dark', 'z16-ui', 'z16-dm-btn', 'z16-dm-panel', 'z16-ribbon', 'z16-stripe', 'z16-envtab', 'z16-docs', 'z16-keys']
       .forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
     document.documentElement.classList.remove('z16-dark');
@@ -1111,6 +1769,7 @@
     } else {
       if (kind === 'api') keepDarkBars();
       watchPostLogin();
+      if (kind === 'main') applyCharts();
     }
   }
   function giveUp() {
