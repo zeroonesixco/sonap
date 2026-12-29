@@ -155,6 +155,7 @@ To turn sonap off for one site, use "Disable on (host)" in the userscript manage
 - The dashboard charts find their widgets by English title. In another language you keep the stock treemaps.
 - ACC Charts also looks for English tab names, to place its switch and to pick the right log.
 - If a page's security policy or a PAN-OS change gets in the way of the charts, you keep the stock view and the Charts section says why.
+- Run one copy of sonap per browser. Two copies, like one in each userscript manager, get in each other's way.
 - Dark Reader (or others) and sonap will both try to restyle the page. If the colors look off, or the Classic login page isn't its usual yellow, turn Dark Reader off for each firewall's address.
 
 
