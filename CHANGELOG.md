@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.1
+
+- Fixed: the dashboard charts never showed up, because sonap looked for the widget title in the wrong place.
+- The Charts section now says so when the dashboard has treemaps but sonap doesn't recognize any of them.
+
+## 1.1.0
+
+- Dashboard Widgets!
+- Using Claude in Chrome extension, I used it to determine that use of ExtJS 3.2 and specifically,the Ext.ComponentMgr that lists every live componet and we take that data and make it more useful on the dashboard. Effectively trying to get away from 2010 technology if we can help it.  The data comes from JIT. 
+- Modern dashboard charts: bars or a scatter map in place of the treemaps in Top Applications and Top High Risk Applications. Click an app to open its traffic log. Off by default.
+- Optional tap zone per firewall, left out of those log searches.
+- Asks for one new permission, `GM_addElement`, as a fallback for loading the chart code. See [Security and privacy](README.md#security-and-privacy).
+- Fixed: clicks on the settings panel could reach the page underneath.
+
 ## 1.0.0
 
 First public release. Changes from the private 0.9.0 build:

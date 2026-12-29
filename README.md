@@ -8,7 +8,7 @@
 
 We kept getting blinded by the yellow Strata login screen, and the admin pages behind it dont have a dark mode at all. I wanted something fun that makes managing a firewall enjoyable without the eye strain, and that's also more accessible for people with visual impairments.
 
-So this is a userscript. One file, no build step, no dependencies. It changes how the web UI looks in your browser, with optional keys for getting around it, and nothing on the firewall itself.
+So this is a userscript. One file, no build step, no dependencies. It changes how the web UI looks in your browser, with optional keys for getting around it and optional charts for the dashboard, and nothing on the firewall itself.
 
 ## Tested
 
@@ -67,7 +67,17 @@ The ◐ button opens the settings panel. What's in it depends on where you are.
 
 `?` shows the list. The keys only move between pages, and they do nothing while you're typing or have a dialog open.
 
-Name and environment are saved per firewall. The theme and logo are shared by all of them.
+**Modern dashboard charts** are off until you turn them on under Charts in the panel. They replace the treemaps in the Top Applications and Top High Risk Applications widgets. Each widget gets a switch, and it remembers what you picked:
+
+- **Bars** ranks the top 10 apps by bytes, sessions or threats.
+- **Map** plots every app by sessions and bytes, with its risk number in the dot. Both scales are logarithmic.
+- **Stock** is the original treemap.
+
+Click an app, or Tab to it and press Enter, to open its traffic log for the last hour. A `?` instead of a risk number means PAN-OS couldn't identify the app.
+
+If a firewall has a tap zone that logs sessions twice, put its name in **Tap zone** and those searches leave it out. The chart totals still include the tap traffic.
+
+Name, environment and tap zone are saved per firewall. The theme, logo and chart settings are shared by all of them.
 
 ## Themes
 
@@ -90,21 +100,24 @@ Classic is the stock page. The last one is a custom theme, to show how far you c
 - ✓ ✕ ▲ ○ next to status icons, so you don't have to tell red from green.
 - The typewriter effect stays off if your system asks for reduced motion, and screen readers get the whole banner right away.
 - Optional keyboard navigation, like `g` then `t` for traffic logs.
+- Optional bar and scatter charts in place of the dashboard's application treemaps.
 - Theme export and import, under Share.
 
 ## Security and privacy
 
 This runs inside firewall admin sessions, so you should be picky about it. It's one readable file. Go read it.
 
-Settings live in your userscript manager's storage: theme, logo, the hostnames of firewalls you've opened, their names and environments, and any site where you turned sonap off. If that storage isn't available it falls back to the site's `localStorage`. It doesn't read what you type into the login form, and there's no telemetry.
+Settings live in your userscript manager's storage: theme, logo, the hostnames of firewalls you've opened, their names, environments and tap zones, which chart views you picked, and any site where you turned sonap off. If that storage isn't available it falls back to the site's `localStorage`. It doesn't read what you type into the login form, and there's no telemetry.
 
-It only uses the network when you click "Fetch and save" for a logo URL. It downloads the image once and keeps a local copy, so the login page never loads it from the web. Upload a file instead and there's no request at all. Your userscript manager also checks this repo for updates.
+The script runs apart from the page's own JavaScript. The dashboard charts need data that only the page can see, so turning them on adds one small function to the page (`pageBridge` in the code). It reads the numbers the dashboard already loaded, and when you click an app it types a search into the traffic log's own search box. It makes no API calls and changes no configuration. It never gets your sonap settings, except that a tap zone name is part of the search you clicked. With the charts off, it's never added.
+
+sonap itself only uses the network when you click "Fetch and save" for a logo URL. It downloads the image once and keeps a local copy, so the login page never loads it from the web. Upload a file instead and there's no request at all. Your userscript manager also checks this repo for updates.
 
 Firewalls live at whatever address you gave them, so the script can't know yours up front. It does nothing until the page looks like PAN-OS, based on at least two separate signs. To narrow it, open the script's settings in your userscript manager, turn off the original match rules and add your own, like `https://10.0.0.1/*`. Do it in settings rather than in the code, because an update can overwrite code edits.
 
 A hostile site could imitate the PAN-OS login page well enough to make sonap appear, and it could then see your theme and logo. It can't click the panel's buttons with a script, and your firewall list is never put on the page. Narrowing the match rules closes this off entirely.
 
-By default exports leave out your firewalls. Tick "Include firewalls" and the export has your hostnames, names and environments in it, so be careful where you paste it.
+By default exports leave out your firewalls. Tick "Include firewalls" and the export has your hostnames, names, environments and tap zones in it, so be careful where you paste it.
 
 Whatever lands on `main` with a higher version number ends up in your browser. If you'd rather review changes first, turn off updates for sonap in your userscript manager and update by hand.
 
@@ -115,6 +128,8 @@ To turn sonap off for one site, use "Disable on (host)" in the userscript manage
 - Status symbols only attach to small image-based icons with a recognizable filename, like `interface_up.png`. Status shown any other way doesn't get one.
 - PAN-OS pages vary a bit between boxes. Even the login stylesheet path moves around. If yours occassionally looks wrong, [open an issue](https://github.com/zeroonesixco/sonap/issues) with the PAN-OS version, and blank out hostnames in any screenshots.
 - Tested on PAN-OS 11.2 and 12.1. Other versions may look a bit off, or put pages at addresses the navigation keys don't expect.
+- The dashboard charts find their widgets by English title. In another language you keep the stock treemaps.
+- If a page's security policy or a PAN-OS change gets in the way of the charts, you keep the stock treemaps and the Charts section says why.
 - Dark Reader (or others) and sonap will both try to restyle the page. If the colors look off, or the Classic login page isn't its usual yellow, turn Dark Reader off for each firewall's address.
 
 
