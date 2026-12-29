@@ -8,7 +8,7 @@
 
 We kept getting blinded by the yellow Strata login screen, and the admin pages behind it dont have a dark mode at all. I wanted something fun that makes managing a firewall enjoyable without the eye strain, and that's also more accessible for people with visual impairments.
 
-So this is a userscript. One file, no build step, no dependencies. It changes how the web UI looks in your browser, with optional keys for getting around it and optional charts for the dashboard, and nothing on the firewall itself.
+So this is a userscript. One file, no build step, no dependencies. It changes how the web UI looks in your browser, with optional keys for getting around it and optional charts for the dashboard and the ACC, and nothing on the firewall itself.
 
 ## Tested
 
@@ -67,7 +67,17 @@ The ◐ button opens the settings panel. What's in it depends on where you are.
 
 `?` shows the list. The keys only move between pages, and they do nothing while you're typing or have a dialog open.
 
-**Modern dashboard charts** are off until you turn them on under Charts in the panel. They replace the treemaps in the Top Applications and Top High Risk Applications widgets. Each widget gets a switch, and it remembers what you picked:
+### Turning on the charts
+
+![The Charts section of the sonap panel, with Dashboard Charts and ACC Charts ticked and an empty Tap zone box](docs/charts-options.png)
+
+Open the panel with the ◐ button and expand **Charts**. **Dashboard Charts** and **ACC Charts** are separate, and both are off by default. Hover over or click a **?** to see what a setting does. Turning one off brings the stock view back right away, no reload needed.
+
+### Dashboard Charts
+
+![Top Applications and Top High Risk Applications as ranked bars in dark mode, each app with its risk number and total bytes](docs/dashboard.png)
+
+**Dashboard Charts** replace the treemaps in the Top Applications and Top High Risk Applications widgets. Each widget gets a switch, and it remembers what you picked:
 
 - **Bars** ranks the top 10 apps by bytes, sessions or threats.
 - **Map** plots every app by sessions and bytes, with its risk number in the dot. Both scales are logarithmic.
@@ -76,6 +86,19 @@ The ◐ button opens the settings panel. What's in it depends on where you are.
 Click an app, or Tab to it and press Enter, to open its traffic log for the last hour. A `?` instead of a risk number means PAN-OS couldn't identify the app.
 
 If a firewall has a tap zone that logs sessions twice, put its name in **Tap zone** and those searches leave it out. The chart totals still include the tap traffic.
+
+### ACC Charts
+
+![The ACC Network Activity tab on one page in dark mode, filtered to one source address, with a bytes timeline above cards for sources, apps, destinations, rules and URLs](docs/acc.png)
+
+**ACC Charts** puts every card on the current ACC tab on one page, with a **Charts / Stock** switch next to the tabs.
+
+- Click a row to add it as an ACC filter. Click it again, or its chip at the top, to remove it. These are the ACC's own global filters, so they show in the stock view too.
+- The metric buttons sort the rows PAN-OS loaded. Which 10 rows it loads depends on the metric picked in the stock view.
+- A card says so when the filters made no difference to it. Content Activity ignores threat and URL filters, for example.
+- **View logs** opens the matching log with the same filters and time range. If something can't be carried over, like a custom time range or a name with quotes in it, it tells you what was left out.
+
+### What's saved where
 
 Name, environment and tap zone are saved per firewall. The theme, logo and chart settings are shared by all of them.
 
@@ -101,6 +124,7 @@ Classic is the stock page. The last one is a custom theme, to show how far you c
 - The typewriter effect stays off if your system asks for reduced motion, and screen readers get the whole banner right away.
 - Optional keyboard navigation, like `g` then `t` for traffic logs.
 - Optional bar and scatter charts in place of the dashboard's application treemaps.
+- Optional one-page charts for the ACC, with click to filter and a jump to the logs.
 - Theme export and import, under Share.
 
 ## Security and privacy
@@ -109,7 +133,7 @@ This runs inside firewall admin sessions, so you should be picky about it. It's 
 
 Settings live in your userscript manager's storage: theme, logo, the hostnames of firewalls you've opened, their names, environments and tap zones, which chart views you picked, and any site where you turned sonap off. If that storage isn't available it falls back to the site's `localStorage`. It doesn't read what you type into the login form, and there's no telemetry.
 
-The script runs apart from the page's own JavaScript. The dashboard charts need data that only the page can see, so turning them on adds one small function to the page (`pageBridge` in the code). It reads the numbers the dashboard already loaded, and when you click an app it types a search into the traffic log's own search box. It makes no API calls and changes no configuration. It never gets your sonap settings, except that a tap zone name is part of the search you clicked. With the charts off, it's never added.
+The script runs apart from the page's own JavaScript. Dashboard Charts and ACC Charts need data that only the page can see, so turning either one on adds one small function to the page (`pageBridge` in the code). It reads the numbers the page already loaded. When you click, it uses the page's own controls: it types a search into a log's search box, adds or removes ACC filters, or puts a card's metric back after a filter changed it. PAN-OS then runs its usual queries. The function makes no API calls of its own and changes no configuration. It never gets your sonap settings, except that a tap zone name is part of the search you clicked. With both off, it's never added.
 
 sonap itself only uses the network when you click "Fetch and save" for a logo URL. It downloads the image once and keeps a local copy, so the login page never loads it from the web. Upload a file instead and there's no request at all. Your userscript manager also checks this repo for updates.
 
@@ -129,7 +153,8 @@ To turn sonap off for one site, use "Disable on (host)" in the userscript manage
 - PAN-OS pages vary a bit between boxes. Even the login stylesheet path moves around. If yours occassionally looks wrong, [open an issue](https://github.com/zeroonesixco/sonap/issues) with the PAN-OS version, and blank out hostnames in any screenshots.
 - Tested on PAN-OS 11.2 and 12.1. Other versions may look a bit off, or put pages at addresses the navigation keys don't expect.
 - The dashboard charts find their widgets by English title. In another language you keep the stock treemaps.
-- If a page's security policy or a PAN-OS change gets in the way of the charts, you keep the stock treemaps and the Charts section says why.
+- ACC Charts also looks for English tab names, to place its switch and to pick the right log.
+- If a page's security policy or a PAN-OS change gets in the way of the charts, you keep the stock view and the Charts section says why.
 - Dark Reader (or others) and sonap will both try to restyle the page. If the colors look off, or the Classic login page isn't its usual yellow, turn Dark Reader off for each firewall's address.
 
 

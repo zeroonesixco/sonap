@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sonap
 // @namespace    https://zeroonesix.co
-// @version      1.1.1
+// @version      1.2.0
 // @description  Dark mode and custom login screens for the PAN-OS web UI. Unofficial.
 // @author       Zero One Six
 // @license      MIT
@@ -53,7 +53,7 @@
     dr:      { label: 'DR',          color: '#8b6cff' }
   };
   const DEFAULTS = {
-    global: { mode: 'auto', intensity: 0.92, symbols: true, stripe: true, keys: false, charts: false },
+    global: { mode: 'auto', intensity: 0.92, symbols: true, stripe: true, keys: false, charts: false, board: false },
     theme: Object.assign({ preset: 'midnight' }, PRESETS.midnight),
     hosts: {},
     // Custom logo lives outside the theme so switching presets doesnt wipe it.
@@ -124,7 +124,7 @@
 
   function cleanGlobal(v) {
     const d = DEFAULTS.global, g = Object.assign({}, d, v);
-    return { mode: oneOf(g.mode, ['auto', 'dark', 'light'], d.mode), intensity: clamp(g.intensity, 0.8, 1, d.intensity), symbols: !!g.symbols, stripe: !!g.stripe, keys: !!g.keys, charts: !!g.charts };
+    return { mode: oneOf(g.mode, ['auto', 'dark', 'light'], d.mode), intensity: clamp(g.intensity, 0.8, 1, d.intensity), symbols: !!g.symbols, stripe: !!g.stripe, keys: !!g.keys, charts: !!g.charts, board: !!g.board };
   }
   function cleanTheme(v) {
     const d = DEFAULTS.theme, t = Object.assign({}, d, v);
@@ -301,6 +301,13 @@
     #z16-dm-panel .z16-hint { font-size:11px; color:#8b93a0; margin:3px 0 4px; }
     #z16-dm-panel .z16-hint.err { color:#ff9b9b; }
     #z16-dm-panel .z16-hint.ok { color:#8fdc9f; }
+    #z16-dm-panel .z16-opt { display:flex; align-items:center; gap:6px; margin:6px 0; min-height:22px; }
+    #z16-dm-panel .z16-opt label { margin:0; }
+    #z16-dm-panel .z16-opt input { margin-left:auto; }
+    #z16-dm-panel .z16-q { flex:0 0 auto; width:16px; height:16px; padding:0; border-radius:50%; font:bold 10px/14px Arial,sans-serif; text-align:center; color:#aab4c0; cursor:help; }
+    #z16-help { position:fixed; z-index:1; width:240px; padding:7px 10px; background:#2b3138; color:#eee; border:1px solid #475059; border-radius:6px;
+      font-size:11px; line-height:1.45; box-shadow:0 4px 14px rgba(0,0,0,.5); pointer-events:none; }
+    #z16-help[hidden] { display:none; }
     #z16-contrast { margin:8px 0 2px; padding:6px 8px; border-radius:6px; background:#0f1216; border:1px solid #2a2f35; }
     #z16-contrast.bad { background:#3a1414; border-color:#5a2020; color:#ffb3b3; }
     #z16-contrast button { margin-left:6px; }
@@ -777,7 +784,7 @@
     const setv = (id, v) => { const e = $(id); if (e) { if (e.type === 'checkbox') e.checked = !!v; else e.value = v; } };
     setv('z16-name', h.name); setv('z16-env', h.env); setv('z16-envc', envColor(h) || '#888888'); setv('z16-ribbon-cb', h.ribbon);
     setv('z16-mode', g.mode); setv('z16-int', g.intensity); setv('z16-sym', g.symbols); setv('z16-stripe-cb', g.stripe); setv('z16-keys-cb', g.keys);
-    setv('z16-charts-cb', g.charts); setv('z16-tapzone', h.tapZone);
+    setv('z16-charts-cb', g.charts); setv('z16-board-cb', g.board); setv('z16-tapzone', h.tapZone);
     setv('z16-preset', PRESETS[t.preset] ? t.preset : 'custom');
     if (t.preset !== 'classic') {
       setv('z16-bg', t.bg); setv('z16-bg2', t.bg2 || t.bg); setv('z16-solid', !t.bg2);
@@ -822,6 +829,9 @@
       return `<details class="z16-sec ${extraCls || ''}" data-sec="${key}"${open ? ' open' : ''}>
         <summary>${title}</summary><div class="z16-sec-body">${body}</div></details>`;
     };
+    // A setting with its help text behind a "?".
+    const opt = (id, name, help, input) => `<div class="z16-opt"><label for="${id}">${name}</label>
+      <button type="button" class="z16-q" data-help="${help}" aria-label="About ${name}">?</button>${input}</div>`;
     const device = sec('device', 'This firewall', `
       <label>Friendly name <input type="text" id="z16-name" placeholder="${HOST}"></label>
       <label>Environment <select id="z16-env">${opts(ENVS, 'none', 'label')}</select></label>
@@ -897,10 +907,9 @@
         <div class="z16-hint">Press g, then a letter, to jump around the main UI. Press ? for the list.</div>
       `) +
       sec('charts', 'Charts', `
-        <label>Modern dashboard charts <input type="checkbox" id="z16-charts-cb"></label>
-        <div class="z16-hint">Replaces the treemaps in Top Applications and Top High Risk Applications. Click an app to open its traffic log.</div>
-        <label>Tap zone <input type="text" id="z16-tapzone" maxlength="63" placeholder="none"></label>
-        <div class="z16-hint">Optional, for this firewall. If a tap zone logs sessions twice, enter its name to leave it out of the log search. The chart totals still include the tap traffic.</div>
+        ${opt('z16-charts-cb', 'Dashboard Charts', 'Replaces the treemaps in Top Applications and Top High Risk Applications. Click an app to open its traffic log.', '<input type="checkbox" id="z16-charts-cb">')}
+        ${opt('z16-board-cb', 'ACC Charts', 'One page with every card on the ACC tab. Click a row to add an ACC filter, and again to remove it.', '<input type="checkbox" id="z16-board-cb">')}
+        ${opt('z16-tapzone', 'Tap zone', 'Optional, for this firewall. If a tap zone logs sessions twice, enter its name to leave it out of the log search from the dashboard charts. The chart totals still include the tap traffic.', '<input type="text" id="z16-tapzone" maxlength="63" placeholder="none">')}
         <div class="z16-hint err" id="z16-chartstatus" role="status"></div>
       `);
 
@@ -945,6 +954,32 @@
     secs().forEach((d) => d.addEventListener('toggle', saveOpen));
     panel.querySelector('#z16-expall').addEventListener('click', trusted(() => secs().forEach((d) => { if (d.style.display !== 'none') d.open = true; })));
     panel.querySelector('#z16-colall').addEventListener('click', trusted(() => secs().forEach((d) => { d.open = false; })));
+
+    // Help tooltips: hover, focus or click. Fixed position, so the panel's scrolling body doesn't cut them off.
+    const tip = document.createElement('div');
+    tip.id = 'z16-help';
+    tip.setAttribute('role', 'tooltip');
+    tip.hidden = true;
+    panel.appendChild(tip);
+    const hideHelp = () => { tip.hidden = true; };
+    const showHelp = (q) => {
+      tip.textContent = q.dataset.help;
+      tip.hidden = false;
+      const a = q.getBoundingClientRect(), t = tip.getBoundingClientRect(), above = a.top - t.height - 6;
+      tip.style.left = `${Math.max(4, Math.min(a.left + a.width / 2 - t.width / 2, innerWidth - t.width - 4))}px`;
+      tip.style.top = `${above >= 4 ? above : a.bottom + 6}px`;
+    };
+    panel.querySelectorAll('.z16-q').forEach((q) => {
+      q.setAttribute('aria-describedby', 'z16-help');
+      q.addEventListener('mouseenter', () => showHelp(q));
+      q.addEventListener('mouseleave', () => { if (document.activeElement !== q) hideHelp(); });
+      q.addEventListener('focus', () => showHelp(q));
+      q.addEventListener('blur', hideHelp);
+      q.addEventListener('click', trusted(() => { q.focus(); showHelp(q); })); // Safari doesn't focus a clicked button
+      // The first Esc closes the tooltip, the next one the panel.
+      q.addEventListener('keydown', trusted((e) => { if (e.key === 'Escape' && !tip.hidden) { e.stopPropagation(); hideHelp(); } }));
+    });
+    panel.querySelector('.z16-body').addEventListener('scroll', hideHelp);
 
     const on = (id, ev, fn) => { const e = $(id); if (e) e.addEventListener(ev, trusted(fn)); };
     const themeSet = (k, v) => { cfg.theme[k] = v; cfg.theme.preset = 'custom'; save(); syncInputs(); refresh(); };
@@ -1052,6 +1087,7 @@
     on('z16-stripe-cb', 'change', (e) => { cfg.global.stripe = e.target.checked; save(); refresh(); });
     on('z16-keys-cb', 'change', (e) => { cfg.global.keys = e.target.checked; save(); });
     on('z16-charts-cb', 'change', (e) => { cfg.global.charts = e.target.checked; save(); applyCharts(); });
+    on('z16-board-cb', 'change', (e) => { cfg.global.board = e.target.checked; save(); applyCharts(); });
     on('z16-tapzone', 'input', (e) => { setHost('tapZone', e.target.value.trim()); chartStatus(); });
 
     syncInputs();
@@ -1165,24 +1201,251 @@
       });
       return { list: [...byHost.values()], unmatched: /^#?(dashboard|$)/i.test(location.hash) ? unmatched : 0 };
     };
-    let timer = null;
+    // --- ACC ---
+    // The tab's cards, the filters in force and the filter definitions, all read again on every pass because
+    // the grids are thrown away and rebuilt whenever they load.
+    const listOf = (x) => (!x ? [] : Array.isArray(x) ? x : Array.isArray(x.items) ? x.items : []);
+    // Values can be plain, lists, or objects like { '@cc': .., text: .. }. An empty rule is [].
+    const text = (v) => {
+      if (v === null || v === undefined) return '';
+      if (Array.isArray(v)) return v.map(text).filter(Boolean).join(', ');
+      if (typeof v === 'object') return text(v.text !== undefined ? v.text : v['#text'] !== undefined ? v['#text'] : v['@name'] !== undefined ? v['@name'] : v['@cc']);
+      return String(v);
+    };
+    // A country is shown by name but filtered by its code.
+    const filterValue = (v) => (v && typeof v === 'object' && !Array.isArray(v) && v['@cc'] ? String(v['@cc']) : text(v));
+    const isNegated = (v) => v === true || /^(1|yes|true|not)$/i.test(String(v));
+    const titleOf = (el) => {
+      for (let e = el.closest('.x-panel'); e; e = e.parentElement && e.parentElement.closest('.x-panel')) {
+        const h = e.querySelector(':scope > .x-panel-header');
+        const t = h && clean((h.querySelector('.x-panel-header-text') || h).textContent);
+        if (t) return t;
+      }
+      return '';
+    };
+    const seenObjs = new WeakMap();
+    let objSeq = 0;
+    const objId = (o) => { if (!seenObjs.has(o)) seenObjs.set(o, ++objSeq); return seenObjs.get(o); };
+    const tag = (name, el) => {
+      document.querySelectorAll(`[${name}]`).forEach((e) => { if (e !== el) e.removeAttribute(name); });
+      if (el && !el.hasAttribute(name)) el.setAttribute(name, '1');
+    };
+    const onAcc = () => /^#?acc(::|$)/i.test(location.hash);
+    const filterPanel = (list) => {
+      const Cls = window.Pan && window.Pan.acc2 && window.Pan.acc2.ACCFilterPanel;
+      if (!Cls) throw new Error('no ACC filter panel class');
+      return list.find((c) => c instanceof Cls && shown(domOf(c))) || null;
+    };
+    const activeFilters = (panel) => {
+      const st = panel.getStore ? panel.getStore() : panel.store, out = [];
+      for (let i = 0; i < st.getCount(); i++) out.push(st.getAt(i));
+      return out;
+    };
+    // Definitions come from the panel's own Add menus: { key, display, logtype, vtype } sits on the items.
+    const filterDefs = (panel) => {
+      const defs = {};
+      const walk = (item, depth) => {
+        if (!item || typeof item !== 'object' || depth > 6) return;
+        [item, item.initialConfig, item.filter, item.data].forEach((o) => {
+          if (o && typeof o.key === 'string' && o.logtype !== undefined && !defs[o.key]) {
+            defs[o.key] = { key: o.key, display: o.display || clean(o.text || item.text) || o.key, logtype: o.logtype, vtype: o.vtype };
+          }
+        });
+        if (item.menu) listOf(item.menu.items || item.menu).forEach((x) => walk(x, depth + 1));
+        listOf(item.items).forEach((x) => walk(x, depth + 1));
+      };
+      const bar = panel.getBottomToolbar();
+      if (bar) listOf(bar.items).forEach((x) => walk(x, 0));
+      return defs;
+    };
+    const addTo = (panel, f) => panel.addFilter({ key: f.key, name: f.key, display: f.display, logtype: f.logtype, vtype: f.vtype, value: f.value, negate: !!f.negate });
+    const matches = (d, f) => d.key === f.key && filterValue(d.value) === String(f.value) && isNegated(d.negate) === !!f.negate;
+    // There is no "remove one", so clear and put the others back. Events stay off until the last one, so the
+    // ACC runs one query instead of one each.
+    const removeFrom = (panel, f) => {
+      const all = activeFilters(panel).map((r) => Object.assign({}, r.data));
+      const keep = all.filter((d) => !matches(d, f));
+      if (keep.length === all.length) return;
+      if (!keep.length) { panel.clearFilter(); return; }
+      keep.forEach((d) => { d.negate = isNegated(d.negate); });
+      keep.sort((a, b) => b.negate - a.negate); // excludes first, so they are checked before any query runs
+      let flipped = false;
+      panel.clearFilterNoEvt();
+      panel.suspendEvents(false);
+      try {
+        keep.forEach((d, i) => {
+          if (i === keep.length - 1) panel.resumeEvents();
+          addTo(panel, d);
+          const rec = activeFilters(panel).find((r) => r.data.key === d.key && filterValue(r.data.value) === filterValue(d.value));
+          if (rec && isNegated(rec.data.negate) !== d.negate) { rec.set('negate', d.negate); if (i === keep.length - 1) flipped = true; }
+        });
+      } finally { panel.resumeEvents(); }
+      if (flipped || activeFilters(panel).length !== keep.length) send({ op: 'acc-note', code: 'readd' });
+    };
+    const accDo = (m) => {
+      const panel = onAcc() && filterPanel(comps());
+      if (!panel) return;
+      if (m.act === 'clear') panel.clearFilter();
+      else if (m.act === 'remove') removeFrom(panel, m);
+      else if (m.act === 'add') {
+        const def = filterDefs(panel)[m.key];
+        if (def && !activeFilters(panel).some((r) => matches(r.data, m))) addTo(panel, Object.assign({}, def, { value: String(m.value) }));
+      }
+    };
+
+    // Threat and URL filters flip the stock cards to a single "count" metric and leave them there. Remember which
+    // metric each card had while no filter was on, and pick it again on the card's own radio once they're gone.
+    const metricWas = new Map();
+    let hadFilters = false, restoreUntil = 0, clicked = null;
+    const metricRadios = (area) => [...area.querySelectorAll('input[type=radio]')].filter(shown).map((r) => {
+      const lab = (r.id && document.querySelector(`label[for="${CSS.escape(r.id)}"]`)) || r.closest('label') || r.nextElementSibling;
+      return { r, card: titleOf(r), label: clean((lab && lab.textContent) || r.value).toLowerCase() };
+    }).filter((x) => x.card && /^(bytes|sessions|threats|content|urls)\b/.test(x.label));
+    const keepMetrics = (tab, area, filtered) => {
+      if (filtered) { hadFilters = true; restoreUntil = 0; return; }
+      if (hadFilters) { hadFilters = false; restoreUntil = Date.now() + 30000; clicked = new Set(); }
+      metricRadios(area).forEach((x) => {
+        const k = `${tab}|${x.card}`;
+        if (Date.now() > restoreUntil) { if (x.r.checked) metricWas.set(k, x.label); return; }
+        if (metricWas.get(k) === x.label && !clicked.has(k)) { clicked.add(k); if (!x.r.checked) x.r.click(); }
+      });
+    };
+
+    const timeline = () => {
+      const H = window.Highcharts;
+      const pick = (c, n) => (c.series || []).find((s) => [s.name, s.options && s.options.id, s.options && s.options.name].some((x) => norm(x) === n));
+      const chart = H && (H.charts || []).find((c) => c && shown(c.container) && pick(c, 'bytessent') && pick(c, 'bytesreceived'));
+      if (!chart) return null;
+      const sent = pick(chart, 'bytessent'), recv = pick(chart, 'bytesreceived');
+      const cats = recv.xAxis && recv.xAxis.categories, xs = (recv.xData || []).slice(0, 2000);
+      const bySent = new Map((sent.xData || []).map((x, i) => [x, sent.yData[i]]));
+      const span = xs.length > 1 ? xs[xs.length - 1] - xs[0] : 0;
+      // Highcharts formats the time, so the labels agree with the stock chart's time zone.
+      const label = (x) => (cats ? text(cats[x]) : H.dateFormat(span > 864e5 ? '%m-%d %H:%M' : '%H:%M', x));
+      let labels = xs.map(label);
+      // The ACC labels its points with text like "2026/01/31 19:45:00". Keep the time, and the date if it spans days.
+      const parts = labels.map((t) => t.match(/^(\d{4})[\/-](\d\d)[\/-](\d\d)[ T](\d\d):(\d\d)/));
+      if (parts.length && parts.every(Boolean)) {
+        const at = (p) => Date.UTC(p[1], p[2] - 1, p[3], p[4], p[5]);
+        const days = at(parts[parts.length - 1]) - at(parts[0]) > 864e5;
+        labels = parts.map((p) => `${days ? `${p[2]}-${p[3]} ` : ''}${p[4]}:${p[5]}`);
+      }
+      return { el: chart.container, pts: xs.map((x, i) => [labels[i], Math.abs(Number(recv.yData[i]) || 0), Math.abs(Number(bySent.get(x)) || 0)]) };
+    };
+    const timeRange = (list) => {
+      for (const c of list) {
+        if (typeof c.getValue !== 'function' || !shown(domOf(c))) continue;
+        let v = '';
+        try { v = c.getValue(); } catch (e) { continue; }
+        if (typeof v === 'string' && /^(last[- ]|custom$)/i.test(v)) return v.trim().toLowerCase().replace(/\s+/g, '-').replace(/-hours$/, '-hrs');
+      }
+      return '';
+    };
+    // true or false if a loaded Monitor tree settles it, null if there's no way to tell yet.
+    const hasLog = (list, type) => {
+      let sure = null;
+      const isNode = (n, t) => [n.id, n.text, n.attributes && n.attributes.itemId, n.attributes && n.attributes.href].some((x) => typeof x === 'string' && norm(x).endsWith(t));
+      list.forEach((c) => {
+        if (c.itemId && norm(c.itemId) === 'monitorlogs' + norm(type)) sure = true;
+        if (sure || typeof c.getRootNode !== 'function') return;
+        const root = c.getRootNode();
+        const stack = root ? [root] : [];
+        let logs = false;
+        while (stack.length) {
+          const n = stack.pop();
+          if (isNode(n, norm(type))) { sure = true; return; }
+          if (isNode(n, 'logstraffic')) logs = true;
+          stack.push(...(n.childNodes || []));
+        }
+        if (logs) sure = false;
+      });
+      return sure;
+    };
+
+    const holds = (el, x) => !!x && el.contains(x);
+    const acc = () => {
+      if (!onAcc()) { tag('data-z16-acc', null); tag('data-z16-tabs', null); return { on: false }; }
+      const list = comps();
+      const strip = [...document.querySelectorAll('.x-tab-strip')].find((s) => shown(s) && /activity/i.test(s.textContent)) || null;
+      tag('data-z16-tabs', strip);
+      const cur = strip && strip.querySelector('.x-tab-strip-active');
+      const tab = cur ? clean(cur.textContent) : '';
+      const panel = filterPanel(list);
+      if (!panel) return { on: true, tab, missing: 'panel' };
+      const pd = domOf(panel);
+      const line = timeline();
+      const grids = list.filter((c) => typeof c.getStore === 'function' && typeof c.getView === 'function' && shown(domOf(c)) && !pd.contains(domOf(c)) && c !== panel
+        && !domOf(c).closest('.x-window, .x-menu, .x-layer, #headerPanel, #footerPanel'));
+      // The card area is the biggest box around the cards that leaves out the filters, tabs, header and footer.
+      const inner = grids.map(domOf).concat(line ? [line.el] : []);
+      let area = document.querySelector('[data-z16-acc]');
+      if (inner.length) {
+        const no = [pd, strip, document.getElementById('headerPanel'), document.getElementById('footerPanel')];
+        area = inner[0].parentElement;
+        while (area && !inner.every((e) => area.contains(e))) area = area.parentElement;
+        while (area && area.parentElement && area.parentElement !== document.body && !no.some((e) => holds(area.parentElement, e))) area = area.parentElement;
+        if (!area || area === document.body || no.some((e) => holds(area, e))) { tag('data-z16-acc', null); return { on: true, tab, missing: 'area' }; }
+      }
+      if (!shown(area)) area = null;
+      tag('data-z16-acc', area);
+
+      const filters = activeFilters(panel).map((r) => ({
+        key: String(r.data.key), display: clean(r.data.display) || String(r.data.key), value: filterValue(r.data.value), label: text(r.data.value), negate: isNegated(r.data.negate)
+      }));
+      if (area) keepMetrics(tab, area, filters.length > 0);
+
+      const titles = {};
+      const cards = grids.map((g) => {
+        const st = g.getStore(), dom = domOf(g);
+        const fields = listOf(st.fields && st.fields.keys);
+        const title = titleOf(dom) || 'Untitled';
+        titles[title] = (titles[title] || 0) + 1;
+        const n = Math.min(st.getCount(), 12), rows = [];
+        // The rendered cell carries the resolved hostname when the stock card shows one.
+        const name = fields.includes('filename') ? 'filename' : fields[0];
+        const cm = g.getColumnModel && g.getColumnModel(), view = g.getView();
+        let col = -1;
+        for (let i = 0; cm && i < cm.getColumnCount(); i++) if (cm.getDataIndex(i) === name) col = i;
+        for (let i = 0; i < n; i++) {
+          const d = st.getAt(i).data, cells = {};
+          fields.forEach((f) => { cells[f] = text(d[f]); });
+          let cell = '';
+          if (col >= 0) { try { cell = clean(view.getCell(i, col).textContent); } catch (e) {} }
+          rows.push({ cells, value: filterValue(d[name]), host: text(d['resolved-' + name]) || cell });
+        }
+        return { title: titles[title] > 1 ? `${title} (${titles[title]})` : title, name, fields, rows, gen: `${objId(st)}:${n ? objId(st.getAt(0)) : 0}` };
+      });
+      return {
+        on: true, tab, area: !!area, cards, filters, defs: Object.keys(filterDefs(panel)), range: timeRange(list),
+        line: line && line.pts, dns: hasLog(list, 'dns-security')
+      };
+    };
+
+    let timer = null, want = {};
+    const attempt = (op, bad, fn) => { try { send(Object.assign({ op }, fn())); } catch (e) { send({ op: bad, msg: String((e && e.message) || e) }); } };
     const tick = () => {
       if (document.hidden) return;
-      try { send(Object.assign({ op: 'widgets' }, widgets())); } catch (e) { send({ op: 'fail', msg: String((e && e.message) || e) }); }
+      if (want.charts) attempt('widgets', 'fail', widgets);
+      if (want.acc) attempt('acc', 'acc-fail', acc);
     };
+    const untag = (...names) => names.forEach((n) => document.querySelectorAll(`[${n}]`).forEach((el) => el.removeAttribute(n)));
 
     // --- Log search ---
     let endJob = null;
     const inside = (c, ct) => { for (let p = c; p; p = p.ownerCt) if (p === ct) return true; return false; };
+    // Only the traffic and threat itemIds are known for sure. The rest go by the route name, or a longer form of it.
+    const logIds = new Set();
     const findLog = (type) => {
-      const want = 'monitorlogs' + norm(type);
+      const wanted = 'monitorlogs' + norm(type);
       const inputs = [...document.querySelectorAll('input[name="query"]')].filter(shown);
       if (!inputs.length) return null;
       const list = comps();
       for (const input of inputs) {
         const field = list.find((c) => typeof c.setValue === 'function' && domOf(c) === input);
         for (let p = field; p; p = p.ownerCt) {
-          if (p.itemId && norm(p.itemId) === want) {
+          const id = norm(p.itemId || '');
+          if (id.startsWith('monitorlogs')) logIds.add(String(p.itemId));
+          if (id === wanted || (type === 'url' && id.startsWith(wanted))) {
             const grid = list.find((c) => typeof c.getStore === 'function' && typeof c.getView === 'function' && inside(c, p) && shown(domOf(c)));
             if (grid) return { field, grid, store: grid.getStore() };
           }
@@ -1192,6 +1455,7 @@
     };
     const jump = (m) => {
       if (endJob) endJob();
+      logIds.clear();
       const type = String(m.type), query = String(m.query), match = m.match || {};
       const vsys = (location.hash.match(/^#[\w-]+::([^:]+)/) || [])[1] || 'vsys1';
       let log = null, phase = 'find', since = Date.now(), loads = 0, before = '', emptySince = 0, dimmed = null;
@@ -1213,7 +1477,7 @@
         if (dimmed) dimmed.removeAttribute('data-z16-dim');
         if (endJob === end) endJob = null;
       };
-      const finish = (state) => { end(); send({ op: 'jump', state }); };
+      const finish = (state) => { end(); send({ op: 'jump', state, saw: phase === 'find' ? [...logIds] : [] }); };
       const step = () => {
         const waited = Date.now() - since;
         if (!location.hash.toLowerCase().includes('monitor/logs/' + type)) return finish('done'); // the user went elsewhere
@@ -1250,12 +1514,17 @@
       let m;
       try { m = JSON.parse(e.detail); } catch (err) { return; }
       if (m.op === 'ping') send({ op: 'ready' });
-      else if (m.op === 'start') { clearInterval(timer); timer = setInterval(tick, 1000); tick(); }
+      else if (m.op === 'start') {
+        want = { charts: !!m.charts, acc: !!m.acc };
+        if (!want.charts) untag('data-z16-host');
+        if (!want.acc) untag('data-z16-acc', 'data-z16-tabs');
+        clearInterval(timer); timer = setInterval(tick, 1000); tick();
+      } else if (m.op === 'acc-do') { try { accDo(m); } catch (err) { send({ op: 'acc-fail', msg: String((err && err.message) || err) }); } }
       else if (m.op === 'jump') { try { jump(m); } catch (err) { if (endJob) endJob(); send({ op: 'jump', state: 'timeout' }); } }
       else if (m.op === 'stop') {
         clearInterval(timer);
         if (endJob) endJob();
-        document.querySelectorAll('[data-z16-host]').forEach((el) => el.removeAttribute('data-z16-host'));
+        untag('data-z16-host', 'data-z16-acc', 'data-z16-tabs');
       }
     });
     send({ op: 'ready' });
@@ -1268,6 +1537,8 @@
     // Calls back with true once the page side answers, or false if the page's CSP keeps it out.
     open(cb) {
       if (this.ready) return cb(true);
+      // Two features can ask at once. Only put the code in once.
+      if (this.waiting) { this.waiting.push(cb); return; }
       if (!this.listening) {
         this.listening = true;
         document.addEventListener(this.chan + '-out', (e) => {
@@ -1287,10 +1558,13 @@
       if (this.ready) return cb(true);
       try { if (typeof GM_addElement === 'function') GM_addElement(document.documentElement, 'script', { textContent: code }); } catch (e) {}
       const t0 = Date.now();
+      this.waiting = [cb];
       const wait = setInterval(() => {
         if (!this.ready && Date.now() - t0 < 2000) return;
         clearInterval(wait);
-        cb(this.ready);
+        const list = this.waiting;
+        this.waiting = null;
+        list.forEach((f) => f(this.ready));
       }, 100);
     }
   };
@@ -1300,18 +1574,18 @@
   // ==================================================================
   // These sit inside <body>, which dark mode inverts, so every color here is the light-mode one.
   const CHART_CSS = `
-    .z16-ch, .z16-ch *, #z16-tip, #z16-jump, #z16-jump * { box-sizing:border-box !important; }
+    .z16-ch, .z16-ch *, .z16-bd, .z16-bd *, #z16-tip, #z16-jump, #z16-jump * { box-sizing:border-box !important; }
     .z16-ch { position:relative; width:100%; height:300px; padding:4px 8px 6px; background:#fff; color:#1f262e; font:12px/1.3 Arial,sans-serif;
       text-align:left; overflow:hidden; display:flex; flex-direction:column; }
     .z16-ch.z16-ch-stock { height:30px; }
     .z16-ch-ctl { display:flex; flex:0 0 22px; align-items:center; gap:8px; white-space:nowrap; }
     .z16-ch-views { margin-left:auto; }
     .z16-seg { display:inline-flex; border:1px solid #aab2bc; border-radius:5px; overflow:hidden; }
-    .z16-ch button, #z16-jump button { margin:0; padding:0 7px; height:20px; border:0; background:#fff; color:#3d4752; font:11px/20px Arial,sans-serif; cursor:pointer; }
+    :is(.z16-ch, .z16-bd) button, #z16-jump button { margin:0; padding:0 7px; height:20px; border:0; background:#fff; color:#3d4752; font:11px/20px Arial,sans-serif; cursor:pointer; }
     .z16-seg button + button { border-left:1px solid #aab2bc; }
-    .z16-ch button.z16-solo, #z16-jump button { border:1px solid #aab2bc; border-radius:5px; line-height:18px; }
-    .z16-ch button:hover, #z16-jump button:hover { background:#eef1f5; }
-    .z16-ch button[aria-pressed=true] { background:#dbe8f8; color:#0d3b70; font-weight:bold; }
+    :is(.z16-ch, .z16-bd) button.z16-solo, #z16-jump button { border:1px solid #aab2bc; border-radius:5px; line-height:18px; }
+    :is(.z16-ch, .z16-bd) button:hover, #z16-jump button:hover { background:#eef1f5; }
+    :is(.z16-ch, .z16-bd) button[aria-pressed=true] { background:#dbe8f8; color:#0d3b70; font-weight:bold; }
     .z16-ch-body { flex:1 1 auto; min-height:0; padding-top:4px; overflow:hidden; }
     .z16-ch-empty { padding-top:100px; text-align:center; color:#56606c; }
     .z16-row { display:grid; grid-template-columns:18px minmax(70px,34%) 1fr 62px; align-items:center; gap:8px; height:23px; padding:0 4px; border-radius:4px; }
@@ -1323,7 +1597,7 @@
     .z16-row-bar i { display:block; height:100%; min-width:2px; background:#2a78d6; border-radius:0 4px 4px 0; }
     .z16-row-other { color:#56606c; }
     .z16-chip { display:inline-block; min-width:18px; height:16px; padding:0 4px; border-radius:4px; font:bold 11px/16px Arial,sans-serif; text-align:center; }
-    .z16-ch :focus-visible, #z16-jump :focus-visible { outline:2px solid #0b65c2; outline-offset:-2px; }
+    :is(.z16-ch, .z16-bd) :focus-visible, #z16-jump :focus-visible { outline:2px solid #0b65c2; outline-offset:-2px; }
     .z16-map { display:block; }
     .z16-map text { font:11px Arial,sans-serif; fill:#1f262e; pointer-events:none; }
     .z16-map .z16-ax { fill:#56606c; font-size:10px; }
@@ -1336,6 +1610,26 @@
       border-radius:6px; font:12px/1.5 Arial,sans-serif; box-shadow:0 3px 10px rgba(0,0,0,.2); white-space:pre-line; overflow-wrap:anywhere; }
     #z16-jump { position:fixed; z-index:20000; transform:translateX(-50%); display:flex; align-items:center; gap:8px; max-width:440px; padding:9px 14px;
       background:#fff; color:#1f262e; border:1px solid #aab2bc; border-radius:6px; font:13px/1.4 Arial,sans-serif; box-shadow:0 3px 10px rgba(0,0,0,.2); }
+    /* Above the treemap labels, which show through anything much lower, and below Ext's menus and dialogs. */
+    #z16-board { position:fixed; z-index:5000; overflow-y:auto; padding:8px 10px 14px; background:#f4f6f8; color:#1f262e; font:12px/1.3 Arial,sans-serif; text-align:left; }
+    #z16-accsw { position:fixed; z-index:5001; }
+    .z16-bd-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin-bottom:8px; }
+    .z16-bd button.z16-fchip { max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:#dbe8f8; color:#0d3b70; }
+    .z16-bd-line { margin:8px 2px; color:#3d4752; }
+    .z16-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap:10px; align-items:start; }
+    .z16-card { min-width:0; padding:6px 8px 8px; background:#fff; border:1px solid #d5dae0; border-radius:6px; }
+    .z16-time { margin-bottom:10px; }
+    .z16-card-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:2px 4px 5px; }
+    .z16-card-head b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .z16-card-note { flex:0 0 auto; color:#56606c; font-size:11px; }
+    .z16-mark { color:#8a3a06; font-weight:bold; }
+    .z16-key { display:inline-block; width:9px; height:9px; margin:0 4px 0 10px; border-radius:2px; }
+    .z16-wait .z16-row, .z16-wait svg { opacity:.4; }
+    .z16-card .z16-row { grid-template-columns:34px minmax(70px,50%) 1fr 58px; }
+    .z16-nochip .z16-row { grid-template-columns:minmax(70px,58%) 1fr 58px; }
+    .z16-nochip .z16-row > :first-child { display:none; }
+    .z16-row[aria-pressed=true] { background:#dbe8f8; font-weight:bold; box-shadow:inset 3px 0 0 #0b65c2; }
+    .z16-row small { margin-left:6px; color:#56606c; font-size:11px; font-weight:normal; }
     [data-z16-dim] { opacity:.35 !important; pointer-events:none !important; }
     /* Never display:none here. The treemap measures itself on refresh and comes back blank. */
     .z16-stock-off { visibility:hidden !important; position:absolute !important; pointer-events:none !important; width:var(--z16-w) !important; margin-top:-300px !important; }
@@ -1389,11 +1683,14 @@
       fn();
     });
   }
-  // Ranked bar row. o: { chip, name, frac, value, tip, onPick }. Leave out frac for no bar, onPick for no click.
+  // Ranked bar row. o: { chip, name, sub, frac, value, tip, key, pressed, onPick }. Leave out frac for no bar,
+  // onPick for no click.
   function barRow(o) {
-    const row = mk('div', 'z16-row' + (o.onPick ? '' : ' z16-row-other'));
+    const row = mk('div', 'z16-row' + (o.onPick || o.frac !== undefined ? '' : ' z16-row-other'));
     row.appendChild(o.chip ? chip(o.chip) : mk('span'));
-    row.appendChild(mk('span', 'z16-row-name', o.name));
+    const name = mk('span', 'z16-row-name', o.name);
+    if (o.sub) name.appendChild(mk('small', '', o.sub));
+    row.appendChild(name);
     const bar = mk('span', 'z16-row-bar');
     if (o.frac !== undefined) { const i = mk('i'); i.style.width = `${Math.min(100, o.frac * 100)}%`; bar.appendChild(i); }
     row.appendChild(bar);
@@ -1401,7 +1698,8 @@
     row.addEventListener('mousemove', (e) => showTip(o.tip, e.clientX, e.clientY));
     row.addEventListener('mouseleave', hideTip);
     if (o.onPick) {
-      row.dataset.key = o.name;
+      row.dataset.key = o.key || o.name;
+      if (o.pressed !== undefined) row.setAttribute('aria-pressed', String(o.pressed));
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.setAttribute('aria-label', o.tip.replace(/\n/g, ', '));
@@ -1437,20 +1735,26 @@
     if (o && o.close) jumpTimer = setTimeout(hideJump, 8000);
   }
   // match holds the column values that prove the grid is showing filtered rows.
-  function jumpToLog(type, query, match) {
+  // info says what had to be left out of the search, and stays up after the rows arrive.
+  let jumpInfo = '';
+  function jumpToLog(type, query, match, info) {
     lastJump = { op: 'jump', type, query, match };
+    jumpInfo = info || '';
     hideTip();
     bridge.send(lastJump);
   }
-  function onJump(state) {
-    if (state === 'opening') jumpNote('Opening logs...');
-    else if (state === 'filtering') jumpNote('Filtering...');
-    else if (state === 'timeout') jumpNote('The filtered rows did not show up in time.', { retry: true });
-    else if (state === 'done') hideJump();
+  function onJump(m) {
+    const say = (t, o) => jumpNote(jumpInfo ? `${t} ${jumpInfo}` : t, o);
+    if (m.state === 'opening') say('Opening logs...');
+    else if (m.state === 'filtering') say('Filtering...');
+    else if (m.state === 'timeout') {
+      const saw = Array.isArray(m.saw) ? m.saw.slice(0, 5).map((x) => String(x).slice(0, 60)).join(', ') : '';
+      say(saw ? `That log page was not recognized (found ${saw}).` : 'The filtered rows did not show up in time.', { retry: true });
+    } else if (m.state === 'done') { if (jumpInfo) jumpNote(jumpInfo, { close: true }); else hideJump(); }
   }
 
   // ==================================================================
-  //  Modern dashboard charts
+  //  Dashboard charts
   // ==================================================================
   const VIEWS = { bars: 'Bars', map: 'Map', stock: 'Stock' };
   const METRICS = { bytes: 'Bytes', sessions: 'Sessions', threats: 'Threats' };
@@ -1691,52 +1995,464 @@
     [...charts.boxes.keys()].forEach((id) => { if (!seen.has(id)) dropWidget(id); });
   }
 
+  // ==================================================================
+  //  ACC charts ("board" in the code and in saved settings)
+  // ==================================================================
+  const ACC_VIEWS = { board: 'Charts', stock: 'Stock' };
+  const ACC_METRICS = { bytes: 'Bytes', sessions: 'Sessions', nthreats: 'Threats', nurlcount: 'URLs', ncontent: 'Content' };
+  const ACC_WAIT = 30000; // how long to wait for a card to reload
+  const ACC_GONE = 2500;  // a card not seen for this long is being rebuilt. Checks run once a second
+  // Names the log's "receive_time in" takes. Anything else, like a custom range, has no equivalent.
+  const LOG_RANGES = ['last-15-minutes', 'last-hour', 'last-6-hrs', 'last-12-hrs', 'last-24-hrs', 'last-calendar-day', 'last-7-days', 'last-30-days', 'last-calendar-month'];
+  const isUrlKey = (k) => /^(url|category)/i.test(k);
+  const isFileKey = (k) => /^file/i.test(k);
+  const acc = {
+    on: false, fails: 0, misses: 0, error: '', metric: 'bytes', tab: null, range: '', cards: new Map(), filters: [], defs: [], line: null, dns: null,
+    load: null, base: new Map(), tids: new Map(), at: 0, rect: null, raw: '', note: ''
+  };
+  const accView = () => oneOf(cfg.ui.views.acc, Object.keys(ACC_VIEWS), 'board');
+  const toNum = (v) => { const n = Number(String(v === undefined ? '' : v).replace(/,/g, '')); return Number.isFinite(n) && n > 0 ? n : 0; };
+
+  function cleanAcc(m) {
+    const s = (v, n) => (typeof v === 'string' ? v.slice(0, n || 300) : '');
+    const arr = (v, n) => (Array.isArray(v) ? v.slice(0, n).filter((x) => x !== null && x !== undefined) : []);
+    return {
+      tab: s(m.tab), range: s(m.range, 40), dns: m.dns === true ? true : m.dns === false ? false : null,
+      defs: arr(m.defs, 200).map((x) => s(x)),
+      filters: arr(m.filters, 100).filter(isObj).map((f) => ({ key: s(f.key), display: s(f.display), value: s(f.value), label: s(f.label), negate: f.negate === true })),
+      line: Array.isArray(m.line) ? arr(m.line, 2000).filter(Array.isArray).map((p) => [s(p[0], 20), toNum(p[1]), toNum(p[2])]) : null,
+      cards: arr(m.cards, 60).filter(isObj).map((c) => ({
+        title: s(c.title), name: s(c.name), gen: s(c.gen), fields: arr(c.fields, 40).map((x) => s(x)),
+        rows: arr(c.rows, 12).filter((r) => isObj(r) && isObj(r.cells)).map((r) => {
+          const cells = {};
+          Object.keys(r.cells).slice(0, 40).forEach((k) => { if (k !== '__proto__') cells[k] = s(r.cells[k]); });
+          return { cells, value: s(r.value), host: s(r.host) };
+        })
+      }))
+    };
+  }
+
+  const metricOf = (c) => (c.fields.includes(acc.metric) ? acc.metric
+    : Object.keys(ACC_METRICS).find((k) => c.fields.includes(k)) || ['count', 'repeatcnt'].find((k) => c.fields.includes(k)) || '');
+  const isOthers = (r, c) => /^others?$/i.test(r.cells[c.name] || '');
+  const cardTotal = (c) => { const k = metricOf(c); return c.rows.reduce((n, r) => n + toNum(r.cells[k]), 0); };
+  const countOf = (v, word) => `${fmtCount(toNum(v))} ${word}${toNum(v) === 1 ? '' : 's'}`;
+  const accFmt = (k) => (k === 'bytes' ? fmtBytes : fmtCount);
+  function cardRank(c) {
+    const f = c.name.toLowerCase();
+    if (f === 'threatid' || f === 'tid') return 0;
+    if (/^(src|source|from|user)/.test(f)) return 1;
+    if (/^app/.test(f)) return 2;
+    if (/^(dst|dest|to$)/.test(f)) return 3;
+    if (/rule/.test(f)) return 4;
+    if (isUrlKey(f)) return 5;
+    if (isFileKey(f) || c.fields.includes('ncontent')) return 6;
+    return 7;
+  }
+  // PAN-OS writes severity as a word in some places and a number in others.
+  function sevOf(v) {
+    const t = String(v || '').toLowerCase();
+    return { 1: 'info', 2: 'low', 3: 'med', 4: 'high', 5: 'crit' }[t] || Object.keys(SEVERITY).find((k) => t.startsWith(k)) || '';
+  }
+
+  // Filters just changed, by us or in the stock panel. Cards stay dim until their grid has been rebuilt.
+  function accLoading() {
+    acc.load = { since: Date.now(), gens: new Map([...acc.cards.values()].map((c) => [c.title, c.gen])) };
+  }
+  function accAct(msg) {
+    acc.note = '';
+    accLoading();
+    acc.load.ours = true;
+    bridge.send(Object.assign({ op: 'acc-do' }, msg));
+    drawBoard();
+  }
+  const isActive = (key, value) => acc.filters.find((f) => f.key === key && f.value === value && !f.negate);
+
+  function cardState(c) {
+    const now = Date.now(), waited = acc.load ? now - acc.load.since : Infinity;
+    const fresh = (x) => now - x.at < ACC_GONE && acc.load && acc.load.gens.get(x.title) !== x.gen;
+    let pending = false;
+    if (acc.load && waited < ACC_WAIT) {
+      pending = !fresh(c);
+      // An empty card that is still empty may look untouched, so go by its neighbors.
+      if (pending && !c.rows.length && now - c.at < ACC_GONE && waited > 4000 && [...acc.cards.values()].some(fresh)) pending = false;
+    } else if (now - c.at >= ACC_GONE) pending = true; // the grid is gone for a moment
+    let mark = '';
+    if (!pending && acc.filters.length && c.rows.length) {
+      const b = acc.base.get(`${acc.tab}|${c.title}`);
+      if (cardRank(c) === 6 && acc.filters.some((f) => f.key === 'threatid' || isUrlKey(f.key))) mark = 'Ignores threat and URL filters';
+      else if (b && b.metric === metricOf(c) && b.names === c.rows.map((r) => r.value).join('\n') && cardTotal(c) >= b.total * 0.97) mark = 'No change with these filters';
+    }
+    return { pending, mark };
+  }
+
+  // Turns the ACC filters into a log search. Whatever can't be carried over is left out and listed in notes.
+  function logQuery() {
+    const F = acc.filters, notes = [], clauses = {}, nots = [], match = {};
+    const type = F.some((f) => isUrlKey(f.key)) ? 'url' : F.some((f) => isFileKey(f.key)) ? 'data-filtering'
+      : /threat|blocked/i.test(acc.tab) || F.some((f) => f.key === 'threatid') ? 'threat' : 'traffic';
+    F.forEach((f) => {
+      let q = '';
+      const quoted = `'${f.value}'`;
+      if (f.key === 'threatid') {
+        const tid = /^\d+$/.test(f.value) ? f.value : acc.tids.get(f.value);
+        if (type === 'threat' && tid) q = `( threatid eq ${tid} )`;
+      } else if (!queryOk(f.value)) q = '';
+      else if (f.key === 'src' || f.key === 'dst') q = /\s/.test(f.value) ? '' : `( addr.${f.key} in ${f.value} )`;
+      else if (f.key === 'app') q = /\s/.test(f.value) ? '' : `( app eq ${f.value} )`;
+      else if (f.key === 'rule') q = `( rule eq ${quoted} )`;
+      else if (type === 'url' && isUrlKey(f.key)) q = f.key === 'url' ? `( url contains ${quoted} )` : `( category eq ${quoted} )`;
+      else if (type === 'data-filtering' && isFileKey(f.key)) q = f.key === 'filename' ? `( filename contains ${quoted} )` : `( filetype eq ${quoted} )`;
+      if (!q) { notes.push(`${f.display} ${f.label || f.value}`); return; }
+      // Excluding A or B has to mean neither, so excludes are joined with "and".
+      if (f.negate) nots.push(`!${q}`); else (clauses[f.key] = clauses[f.key] || []).push(q);
+    });
+    const parts = Object.values(clauses).map((c) => (c.length > 1 ? `( ${c.join(' or ')} )` : c[0])).concat(nots);
+    // One plain filter on a column is enough to tell filtered rows from leftovers.
+    ['app', 'src', 'dst'].forEach((k) => { const f = F.filter((x) => x.key === k); if (f.length === 1 && !f[0].negate && clauses[k] && !/\//.test(f[0].value)) match[k] = f[0].value; });
+    addRange(parts, notes);
+    return { type, query: parts.join(' and '), match, info: notes.length ? `Not in this search: ${notes.join(', ')}.` : '' };
+  }
+  function addRange(parts, notes) {
+    if (LOG_RANGES.includes(acc.range)) parts.push(`( receive_time in ${acc.range} )`);
+    else notes.push(acc.range ? `the time range (${acc.range} has no log equivalent)` : 'the time range (could not read it)');
+  }
+
+  function drawTimeline(pts, W) {
+    const H = 120, L = 60, T = 8, B = H - 18, X1 = W - 10;
+    const up = Math.max(...pts.map((p) => p[1])), down = Math.max(...pts.map((p) => p[2]));
+    const mid = T + (B - T) * Math.min(0.8, Math.max(0.2, up / ((up + down) || 1)));
+    const x = (i) => L + (i / Math.max(1, pts.length - 1)) * (X1 - L);
+    const k = Math.min((mid - T) / (up || 1), (B - mid) / (down || 1)); // one scale for both directions
+    const svg = mkSvg('svg', { class: 'z16-map', width: W, height: H, role: 'img', 'aria-label': `Bytes over time. Received up to ${fmtBytes(up)}, sent up to ${fmtBytes(down)} per interval.` });
+    const area = (n, dir, fill) => svg.appendChild(mkSvg('path', { fill, d: `M${x(0)} ${mid}` + pts.map((p, i) => `L${x(i).toFixed(1)} ${(mid - dir * p[n] * k).toFixed(1)}`).join('') + `L${x(pts.length - 1)} ${mid}Z` }));
+    area(1, 1, '#2a78d6');
+    area(2, -1, '#c2410c');
+    svg.appendChild(mkSvg('line', { x1: L, x2: X1, y1: mid, y2: mid, stroke: '#ffffff', 'stroke-width': 2 }));
+    svg.append(mkSvg('text', { class: 'z16-ax', x: L - 6, y: mid - up * k + 8, 'text-anchor': 'end' }, fmtBytes(up)),
+      mkSvg('text', { class: 'z16-ax', x: L - 6, y: mid + 3, 'text-anchor': 'end' }, '0'));
+    if (down * k > 14) svg.appendChild(mkSvg('text', { class: 'z16-ax', x: L - 6, y: mid + down * k, 'text-anchor': 'end' }, fmtBytes(down)));
+    const step = Math.max(1, Math.ceil(pts.length / Math.max(2, Math.floor((X1 - L) / 90))));
+    for (let i = 0; i < pts.length; i += step) {
+      const px = x(i);
+      svg.appendChild(mkSvg('text', { class: 'z16-ax', x: px, y: H - 4, 'text-anchor': i ? (px > X1 - 30 ? 'end' : 'middle') : 'start' }, pts[i][0]));
+    }
+    const cross = mkSvg('line', { y1: T, y2: B, stroke: '#56606c', 'stroke-width': 1, visibility: 'hidden' });
+    svg.appendChild(cross);
+    svg.addEventListener('mousemove', (e) => {
+      const i = Math.min(pts.length - 1, Math.max(0, Math.round((e.clientX - svg.getBoundingClientRect().left - L) / (X1 - L) * (pts.length - 1))));
+      cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
+      showTip(`${pts[i][0]}\nReceived: ${fmtBytes(pts[i][1])}\nSent: ${fmtBytes(pts[i][2])}`, e.clientX, e.clientY);
+    });
+    svg.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
+    return svg;
+  }
+
+  function drawCard(c, st) {
+    const key = metricOf(c), fmt = accFmt(key);
+    const el = mk('div', 'z16-card' + (st.pending ? ' z16-wait' : ''));
+    const head = mk('div', 'z16-card-head');
+    head.append(mk('b', '', c.title), mk('span', 'z16-card-note', st.pending ? 'loading...' : st.mark || (ACC_METRICS[key] || 'Count').toLowerCase()));
+    if (st.mark && !st.pending) head.lastChild.classList.add('z16-mark');
+    el.appendChild(head);
+    const rows = c.rows.slice().sort((a, b) => isOthers(a, c) - isOthers(b, c) || toNum(b.cells[key]) - toNum(a.cells[key]));
+    const max = Math.max(1, ...rows.filter((r) => !isOthers(r, c)).map((r) => toNum(r.cells[key])));
+    const canFilter = acc.defs.includes(c.name);
+    const chips = rows.map((r) => (c.fields.includes('severity') ? sevOf(r.cells.severity)
+      : /^app/.test(c.name) && c.fields.includes('risk-of-app') ? riskOf({ app: r.cells[c.name], risk: toNum(r.cells['risk-of-app']) }) : ''));
+    if (!chips.some(Boolean)) el.classList.add('z16-nochip');
+    rows.forEach((r, i) => {
+      const own = r.cells[c.name], others = isOthers(r, c);
+      const host = !others && /^(src|dst)$/.test(c.name) && r.host && r.host !== own ? r.host : '';
+      const name = host || own || '(none)';
+      const extra = [];
+      if (c.name === 'filename' && r.cells['file-type']) extra.push(r.cells['file-type']);
+      if (r.cells['nunique-of-apps']) extra.push(countOf(r.cells['nunique-of-apps'], 'app'));
+      if (r.cells['nunique-of-users']) extra.push(countOf(r.cells['nunique-of-users'], 'user'));
+      const tip = [name];
+      if (host) tip.push(`Address: ${own}`);
+      if (chips[i] && !others) tip.push(c.fields.includes('severity') ? `Severity: ${r.cells.severity}` : `Risk: ${chips[i] === '?' ? 'unidentified' : chips[i]}`);
+      tip.push(...extra);
+      Object.keys(ACC_METRICS).concat('count', 'repeatcnt').forEach((k) => { if (c.fields.includes(k) && r.cells[k]) tip.push(`${ACC_METRICS[k] || 'Count'}: ${accFmt(k)(toNum(r.cells[k]))}`); });
+      const on = isActive(c.name, r.value);
+      el.appendChild(barRow({
+        key: `${c.title}:${r.value}`, name, sub: extra.join(', '), chip: others ? '' : chips[i], value: fmt(toNum(r.cells[key])), tip: tip.join('\n'),
+        frac: others ? undefined : toNum(r.cells[key]) / max, pressed: !!on,
+        onPick: canFilter && !others && r.value ? () => accAct({ act: on ? 'remove' : 'add', key: c.name, value: r.value, negate: false }) : null
+      }));
+    });
+    return el;
+  }
+
+  function openLogs() {
+    const q = logQuery();
+    jumpToLog(q.type, q.query, q.match, q.info);
+  }
+  function openDnsLog() {
+    const parts = [], notes = [];
+    addRange(parts, notes);
+    jumpToLog('dns-security', parts.join(' and '), {}, notes.length ? `Not in this search: ${notes.join(', ')}.` : '');
+  }
+
+  // Where the board may go: the card area, cut to what its scroll boxes show, and never over the footer.
+  function boardRect() {
+    const area = document.querySelector('[data-z16-acc]');
+    if (!area) return null;
+    const a = area.getBoundingClientRect();
+    const r = { l: Math.max(0, a.left), t: Math.max(0, a.top), r: Math.min(innerWidth, a.right), b: Math.min(innerHeight, a.bottom) };
+    for (let p = area.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (getComputedStyle(p).overflow === 'visible') continue;
+      const q = p.getBoundingClientRect();
+      r.l = Math.max(r.l, q.left); r.t = Math.max(r.t, q.top); r.r = Math.min(r.r, q.right); r.b = Math.min(r.b, q.bottom);
+    }
+    const foot = document.getElementById('footerPanel'), f = foot && foot.getBoundingClientRect();
+    if (f && f.height && f.top > r.t) r.b = Math.min(r.b, f.top);
+    return r.r - r.l > 200 && r.b - r.t > 120 ? r : null;
+  }
+  function placeBoard() {
+    const sw = document.getElementById('z16-accsw'), b = document.getElementById('z16-board');
+    const r = boardRect() || acc.rect;
+    if (!r) return;
+    acc.rect = r;
+    if (b) Object.assign(b.style, { left: `${r.l}px`, top: `${r.t}px`, width: `${r.r - r.l}px`, height: `${r.b - r.t}px` });
+    if (!sw) return;
+    // Right after the last tab, which keeps it away from the risk gauge on the far side.
+    const strip = document.querySelector('[data-z16-tabs]');
+    const tabs = strip ? [...strip.querySelectorAll('li')].map((li) => li.getBoundingClientRect()).filter((q) => q.width > 8 && q.height > 8) : [];
+    const last = tabs.sort((x, y) => y.right - x.right)[0];
+    const w = sw.offsetWidth, h = sw.offsetHeight;
+    sw.style.left = `${Math.max(4, Math.min(last ? last.right + 12 : r.l, innerWidth - w - 8))}px`;
+    sw.style.top = `${Math.max(0, last ? last.top + (last.height - h) / 2 : r.t - h - 4)}px`;
+  }
+  function dropBoard() {
+    ['z16-board', 'z16-accsw'].forEach((id) => { const e = document.getElementById(id); if (e) { e.remove(); hideTip(); } });
+    acc.raw = '';
+  }
+
+  function drawBoard() {
+    const view = accView();
+    let sw = document.getElementById('z16-accsw'), b = document.getElementById('z16-board');
+    if (!sw || sw.dataset.view !== view) {
+      const had = sw && sw.contains(document.activeElement);
+      if (sw) sw.remove();
+      sw = mk('div', 'z16-bd');
+      sw.id = 'z16-accsw';
+      sw.dataset.view = view;
+      sw.appendChild(segment('ACC view', ACC_VIEWS, view, (k) => { cfg.ui.views.acc = k; save(); guardAcc(drawBoard); }));
+      document.body.appendChild(sw);
+      if (had) sw.querySelector('[aria-pressed=true]').focus();
+    }
+    if (view === 'stock') { if (b) { b.remove(); hideTip(); } acc.raw = ''; return placeBoard(); }
+    if (!b) {
+      b = mk('div', 'z16-bd');
+      b.id = 'z16-board';
+      b.setAttribute('role', 'region');
+      b.setAttribute('aria-label', 'ACC charts');
+      document.body.appendChild(b);
+      acc.raw = '';
+    }
+    placeBoard();
+
+    const cards = [...acc.cards.values()].map((c) => ({ c, st: cardState(c) }));
+    cards.sort((x, y) => cardRank(x.c) - cardRank(y.c)); // sort is stable, so ties keep the page's order
+    const hasData = (x) => x.st.pending || cardTotal(x.c) > 0;
+    const full = cards.filter(hasData), empty = cards.filter((x) => !hasData(x));
+    const metrics = Object.keys(ACC_METRICS).filter((k) => cards.some((x) => x.c.fields.includes(k)));
+    const dnsHits = acc.dns !== false && cards.some((x) => x.c.rows.some((r) => r.cells.app === 'dns-base' && toNum(r.cells.nthreats) > 0));
+    const waiting = cards.some((x) => x.st.pending);
+    // Redraw only when something you can see has changed.
+    const raw = JSON.stringify([b.clientWidth, acc.metric, acc.filters, acc.defs, acc.line, acc.range, acc.note, dnsHits, cards], (k, v) => (k === 'at' || k === 'gen' ? undefined : v));
+    if (raw === acc.raw) return;
+    acc.raw = raw;
+
+    const had = b.contains(document.activeElement) ? document.activeElement.dataset.key : '', top = b.scrollTop;
+    hideTip();
+    b.textContent = '';
+    const bar = mk('div', 'z16-bd-bar');
+    acc.filters.forEach((f) => {
+      const x = mk('button', 'z16-solo z16-fchip', `${f.negate ? 'not ' : ''}${f.display}: ${f.label || f.value} ✕`);
+      x.type = 'button';
+      x.dataset.key = `f:${f.negate}:${f.key}:${f.value}`;
+      x.setAttribute('aria-label', `Remove filter ${f.negate ? 'not ' : ''}${f.display} ${f.label || f.value}`);
+      onReal(x, 'click', () => accAct({ act: 'remove', key: f.key, value: f.value, negate: f.negate }));
+      bar.appendChild(x);
+    });
+    if (acc.filters.length) {
+      const x = mk('button', 'z16-solo', 'Clear all');
+      x.type = 'button';
+      x.dataset.key = 'clear';
+      onReal(x, 'click', () => accAct({ act: 'clear' }));
+      bar.appendChild(x);
+    } else bar.appendChild(mk('span', 'z16-card-note', 'Click a row to filter.'));
+    if (metrics.length > 1) {
+      const cur = metrics.includes(acc.metric) ? acc.metric : '';
+      const pick = segment('Metric', Object.fromEntries(metrics.map((k) => [k, ACC_METRICS[k]])), cur, (k) => { acc.metric = k; guardAcc(drawBoard); });
+      pick.title = 'Sorts the rows PAN-OS loaded. It picks each card\'s top 10 by the metric set in the stock view.';
+      pick.classList.add('z16-ch-views');
+      bar.appendChild(pick);
+    }
+    const logs = mk('button', 'z16-solo' + (metrics.length > 1 ? '' : ' z16-ch-views'), 'View logs');
+    logs.type = 'button';
+    logs.dataset.key = 'logs';
+    onReal(logs, 'click', openLogs);
+    bar.appendChild(logs);
+    b.appendChild(bar);
+    if (acc.note) { const n = mk('div', 'z16-bd-line z16-mark', acc.note); n.setAttribute('role', 'status'); b.appendChild(n); }
+    if (dnsHits) {
+      const n = mk('div', 'z16-bd-line', acc.dns ? 'dns-base has threats. Those can be missing from Threat Activity. ' : 'dns-base has threats. If this version has a DNS Security log, look there too. ');
+      const x = mk('button', 'z16-solo', 'Open DNS Security log');
+      x.type = 'button';
+      x.dataset.key = 'dns';
+      onReal(x, 'click', openDnsLog);
+      n.appendChild(x);
+      b.appendChild(n);
+    }
+    if (acc.line && acc.line.length > 1) {
+      const t = mk('div', 'z16-card z16-time' + (waiting ? ' z16-wait' : ''));
+      const h = mk('div', 'z16-card-head'), key = mk('span', 'z16-card-note');
+      [['#2a78d6', 'received (above)'], ['#c2410c', 'sent (below)']].forEach(([color, label]) => { const i = mk('i', 'z16-key'); i.style.backgroundColor = color; key.append(i, label); });
+      h.append(mk('b', '', 'Bytes over time'), key);
+      t.appendChild(h);
+      b.appendChild(t);
+      t.appendChild(drawTimeline(acc.line, Math.max(200, t.clientWidth - 18)));
+    }
+    const grid = mk('div', 'z16-cards');
+    full.forEach((x) => grid.appendChild(drawCard(x.c, x.st)));
+    b.appendChild(grid);
+    if (!cards.length) b.appendChild(mk('div', 'z16-bd-line', 'loading...'));
+    if (empty.length) b.appendChild(mk('div', 'z16-bd-line', `Nothing in this window for ${empty.map((x) => x.c.title).join(', ')}.`));
+    b.scrollTop = top;
+    if (had) { const f = [...b.querySelectorAll('[data-key]')].find((e) => e.dataset.key === had); if (f) f.focus({ preventScroll: true }); }
+  }
+
+  function syncAcc(m) {
+    const was = acc.misses >= 20;
+    if (!m.on) { dropBoard(); acc.tab = null; acc.rect = null; acc.misses = 0; if (was) chartStatus(); return; }
+    const now = Date.now(), d = cleanAcc(m);
+    if (d.tab !== acc.tab) { Object.assign(acc, { tab: d.tab, cards: new Map(), load: null, rect: null, at: 0, line: null, note: '' }); dropBoard(); }
+    // Grids disappear while they load, so hold the board for a while before giving up on the tab.
+    if (!m.missing && m.area) { acc.at = now; acc.misses = 0; }
+    else if (now - acc.at > ACC_WAIT) { dropBoard(); acc.rect = null; acc.misses++; }
+    if (was !== acc.misses >= 20) chartStatus();
+    if (!acc.at || now - acc.at > ACC_WAIT) return;
+    if (m.missing) return drawBoard();
+
+    if (d.range !== acc.range) { acc.range = d.range; acc.base.clear(); accLoading(); }
+    if (JSON.stringify(d.filters) !== JSON.stringify(acc.filters)) {
+      // Our own clicks started the clock already. Anything else came from the stock panel.
+      if (acc.load && acc.load.ours) acc.load.ours = false; else accLoading();
+      acc.filters = d.filters;
+    }
+    acc.defs = d.defs; acc.dns = d.dns;
+    if (d.line) acc.line = d.line;
+    d.cards.forEach((c) => {
+      c.at = now;
+      acc.cards.set(c.title, c);
+      if (c.name === 'threatid' || c.fields.includes('threatid')) c.rows.forEach((r) => { if (r.cells.threatid && /^\d+$/.test(r.cells.tid || '')) acc.tids.set(r.cells.threatid, r.cells.tid); });
+    });
+    [...acc.cards.values()].forEach((c) => { if (now - c.at > ACC_WAIT) acc.cards.delete(c.title); });
+    if (acc.load && (now - acc.load.since > ACC_WAIT || ![...acc.cards.values()].some((c) => cardState(c).pending))) {
+      if (now - acc.load.since > ACC_WAIT && acc.filters.length) acc.note = 'Some cards did not reload after the filter change, so they may be out of date.';
+      acc.load = null;
+    }
+    if (!acc.load && !acc.filters.length) {
+      acc.note = '';
+      d.cards.forEach((c) => acc.base.set(`${acc.tab}|${c.title}`, { metric: metricOf(c), total: cardTotal(c), names: c.rows.map((r) => r.value).join('\n') }));
+    }
+    drawBoard();
+  }
+
+  function accFailed(msg) {
+    dropBoard();
+    if (++acc.fails < 3) return;
+    stopBoard();
+    acc.error = `ACC Charts stopped, showing the stock ACC (${String(msg).slice(0, 120)}).`;
+    chartStatus();
+  }
+  function guardAcc(fn) { try { fn(); return true; } catch (e) { accFailed((e && e.message) || e); return false; } }
+  const onAccHash = () => { if (acc.on && !/^#?acc(::|$)/i.test(location.hash)) dropBoard(); };
+  const onAccResize = () => { if (acc.on && document.getElementById('z16-accsw')) guardAcc(drawBoard); };
+  function startBoard() {
+    if (acc.on) return;
+    Object.assign(acc, { on: true, fails: 0, misses: 0, error: '', tab: null, cards: new Map(), filters: [], load: null, base: new Map(), at: 0, rect: null, raw: '', note: '' });
+    window.addEventListener('hashchange', onAccHash);
+    window.addEventListener('resize', onAccResize);
+    syncBridge();
+  }
+  function stopBoard() {
+    if (!acc.on) return;
+    acc.on = false; acc.misses = 0;
+    window.removeEventListener('hashchange', onAccHash);
+    window.removeEventListener('resize', onAccResize);
+    dropBoard();
+    syncBridge();
+  }
+
+  // ==================================================================
+  //  Turning the chart features on and off
+  // ==================================================================
   function onBridge(m) {
-    if (!charts.on) return;
-    if (m.op === 'widgets' && Array.isArray(m.list)) { 
+    if (m.op === 'jump') { if (charts.on || acc.on) onJump(m); return; }
+    if (charts.on && m.op === 'widgets' && Array.isArray(m.list)) {
       if (guardCharts(() => syncWidgets(m.list))) charts.fails = 0;
       // Treemaps on the dashboard but none we know. Allow a few passes, a widget can be halfway through a rebuild.
       const was = charts.misses >= 3;
       charts.misses = !m.list.length && m.unmatched > 0 ? charts.misses + 1 : 0;
       if (was !== charts.misses >= 3) chartStatus();
+    } else if (charts.on && m.op === 'fail') chartsFailed(m.msg);
+    else if (acc.on && m.op === 'acc') { if (guardAcc(() => syncAcc(m))) acc.fails = 0; }
+    else if (acc.on && m.op === 'acc-fail') accFailed(m.msg);
+    else if (acc.on && m.op === 'acc-note') acc.note = 'PAN-OS did not take every filter back. Check the stock filter panel, excluded values most of all.';
+  }
+  // Both features share the bridge and the stylesheet. The last one out turns off the light.
+  function syncBridge() {
+    if (!charts.on && !acc.on) {
+      hideJump();
+      if (bridge.ready) bridge.send({ op: 'stop' });
+      const css = document.getElementById('z16-charts');
+      if (css) css.remove();
+      return;
     }
-    else if (m.op === 'fail') chartsFailed(m.msg);
-    else if (m.op === 'jump') onJump(m.state);
+    putStyle('z16-charts', CHART_CSS);
+    bridge.onmessage = onBridge;
+    bridge.open((ok) => {
+      if (!charts.on && !acc.on) return;
+      if (ok) return bridge.send({ op: 'start', charts: charts.on, acc: acc.on });
+      const why = 'This page blocked the chart code (CSP), so the stock charts stay.';
+      if (charts.on) charts.error = why; else acc.error = why;
+      stopCharts();
+      stopBoard();
+      chartStatus();
+    });
   }
   function startCharts() {
     if (charts.on) return;
     charts.on = true; charts.fails = 0; charts.error = '';
-    putStyle('z16-charts', CHART_CSS);
-    bridge.onmessage = onBridge;
-    bridge.open((ok) => {
-      if (!charts.on) return;
-      if (ok) return bridge.send({ op: 'start' });
-      stopCharts();
-      charts.error = 'This page blocked the chart code (CSP), so the stock charts stay.';
-      chartStatus();
-    });
+    syncBridge();
   }
   function stopCharts() {
     if (!charts.on) return;
     charts.on = false; charts.misses = 0;
     dropAll();
-    hideJump();
-    if (bridge.ready) bridge.send({ op: 'stop' });
-    const css = document.getElementById('z16-charts');
-    if (css) css.remove();
+    syncBridge();
   }
   function applyCharts() {
-    charts.error = '';
-    if (cfg.global.charts && active && fpMain()) startCharts(); else stopCharts();
+    charts.error = ''; acc.error = '';
+    const main = active && fpMain();
+    if (cfg.global.charts && main) startCharts(); else stopCharts();
+    if (cfg.global.board && main) startBoard(); else stopBoard();
     chartStatus();
   }
   function chartStatus() {
     const s = $('z16-chartstatus');
     if (!s) return;
     const zone = hostCfg().tapZone;
-    const msg = charts.error ||
-      (charts.misses >= 3 ? 'There are treemaps on this dashboard, but none has a title sonap knows, so the stock charts stay.' : '') ||
-      (zone && !queryOk(zone) ? 'That zone name has quotes or parentheses in it, so it is left out of searches.' : '');
+    const msg = [
+      charts.error, acc.error,
+      charts.misses >= 3 ? 'There are treemaps on this dashboard, but none has a title sonap knows, so the stock charts stay.' : '',
+      acc.misses >= 20 ? 'The ACC is open, but sonap can\'t find its cards or filter panel, so the stock view stays.' : '',
+      zone && !queryOk(zone) ? 'That zone name has quotes or parentheses in it, so it is left out of searches.' : ''
+    ].filter(Boolean).join(' ');
     s.textContent = msg;
     s.style.display = msg ? '' : 'none';
   }
@@ -1746,6 +2462,7 @@
   // ===================================
   function teardown() {
     stopCharts();
+    stopBoard();
     ['z16-panos-dark', 'z16-ui', 'z16-dm-btn', 'z16-dm-panel', 'z16-ribbon', 'z16-stripe', 'z16-envtab', 'z16-docs', 'z16-keys']
       .forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
     document.documentElement.classList.remove('z16-dark');

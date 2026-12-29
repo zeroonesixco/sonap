@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- ACC Charts: every card on the current ACC tab on one page, with a traffic timeline. Off by default.
+- Click a row to add or remove an ACC filter, and View logs to open the matching log with the same filters.
+- A log search now says what it had to leave out, and which log page it found if it wasn't the expected one.
+- "Modern dashboard charts" is now called Dashboard Charts. Help text in the Charts section moved behind a ? next to each setting.
+
 ## 1.1.1
 
 - Fixed: the dashboard charts never showed up, because sonap looked for the widget title in the wrong place.
