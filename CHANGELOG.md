@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Fixed: rows in the Charts section could break onto two lines. This happened when an older copy of sonap ran on the same page and replaced the newer copy's styles.
+- If two copies are installed, the second one now stays off and says so in the browser console. Copies older than 1.2.1 can't do this, so remove those yourself.
+
 ## 1.2.0
 
 - ACC Charts: every card on the current ACC tab on one page, with a traffic timeline. Off by default.
