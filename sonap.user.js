@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sonap
 // @namespace    https://zeroonesix.co
-// @version      1.2.1
+// @version      1.3.0
 // @description  Dark mode and custom login screens for the PAN-OS web UI. Unofficial.
 // @author       Zero One Six
 // @license      MIT
@@ -1125,7 +1125,7 @@
   }
   const isTyping = (el) => !!(el && el.closest && (el.isContentEditable || el.closest('input,textarea,select,#z16-dm-panel')));
   // ExtJS parks closed dialogs off screen or hides them, so check that one is really showing.
-  const dialogOpen = () => [...document.querySelectorAll('.x-window, body > .ext-el-mask')].some((el) => {
+  const dialogOpen = () => !!document.getElementById('z16-policy') || [...document.querySelectorAll('.x-window, body > .ext-el-mask')].some((el) => {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && getComputedStyle(el).visibility !== 'hidden';
   });
@@ -1635,6 +1635,28 @@
     .z16-nochip .z16-row > :first-child { display:none; }
     .z16-row[aria-pressed=true] { background:#dbe8f8; font-weight:bold; box-shadow:inset 3px 0 0 #0b65c2; }
     .z16-row small { margin-left:6px; color:#56606c; font-size:11px; font-weight:normal; }
+    :is(.z16-ch, .z16-bd) button:disabled { opacity:.45; cursor:default; }
+    /* White, because dark mode inverts it. */
+    #z16-policy { position:fixed; inset:0; z-index:5002; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(255,255,255,.65); }
+    .z16-pol { width:760px; max-width:100%; max-height:100%; overflow-y:auto; padding:10px 14px; background:#fff; color:#1f262e; border:1px solid #aab2bc; border-radius:8px;
+      font:12px/1.4 Arial,sans-serif; text-align:left; box-shadow:0 6px 24px rgba(0,0,0,.25); }
+    .z16-pol .z16-card-head b { font-size:14px; }
+    .z16-pol-fields { display:grid; grid-template-columns:1fr 1fr; gap:7px 16px; margin:4px; }
+    .z16-pol-field { display:grid; grid-template-columns:96px 1fr; align-items:center; gap:8px; }
+    .z16-pol-side { display:grid; gap:7px; align-content:start; min-width:0; }
+    .z16-pol-label, .z16-pol-picks, .z16-pol-wide { grid-column:1 / -1; }
+    .z16-pol-label { margin-bottom:-4px; }
+    .z16-pol :is(input[type=text], select, textarea) { width:100%; margin:0; padding:3px 6px; border:1px solid #aab2bc; border-radius:4px; background:#fff; color:#1f262e; font:12px/1.4 Arial,sans-serif; }
+    .z16-pol :is(input[type=text], select) { height:25px; }
+    .z16-pol input[type=checkbox] { width:14px; height:14px; margin:0; justify-self:start; flex:0 0 auto; }
+    .z16-pol textarea { display:block; margin:10px 0 8px; font:11px/1.5 Menlo,Consolas,monospace; white-space:pre; overflow:auto; resize:vertical; }
+    .z16-pol-picks { display:grid; grid-template-columns:1fr 1fr; gap:3px 16px; max-height:132px; overflow-y:auto; padding:6px 8px; background:#f4f6f8; border-radius:5px; }
+    .z16-pol-side .z16-pol-picks { grid-template-columns:minmax(0,1fr); }
+    .z16-pol-picks label { display:flex; align-items:center; gap:6px; min-width:0; }
+    .z16-pol-picks label > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .z16-pol-picks small { color:#56606c; font-size:11px; }
+    .z16-pol-notes { margin:0 4px 10px; color:#3d4752; }
+    .z16-pol-notes div { margin-bottom:3px; }
     [data-z16-dim] { opacity:.35 !important; pointer-events:none !important; }
     /* Never display:none here. The treemap measures itself on refresh and comes back blank. */
     .z16-stock-off { visibility:hidden !important; position:absolute !important; pointer-events:none !important; width:var(--z16-w) !important; margin-top:-300px !important; }
@@ -2199,6 +2221,286 @@
     jumpToLog('dns-security', parts.join(' and '), {}, notes.length ? `Not in this search: ${notes.join(', ')}.` : '');
   }
 
+  // ==================================================================
+  //  ACC policy builder
+  // ==================================================================
+  // Turns what the ACC shows into "set" commands for a single-vsys firewall. Text only: nothing here talks to the
+  // firewall. The values come from traffic and end up in an admin's CLI, so each one has to match a list of allowed
+  // characters. No quotes, question marks (the CLI's help key) or line breaks get through anywhere.
+  const POLICY_NAME = /^[A-Za-z0-9][\w .-]{0,62}$/;
+  function isAddress(v) {
+    const v4 = (t) => /^\d{1,3}(\.\d{1,3}){3}$/.test(t) && t.split('.').every((n) => Number(n) <= 255);
+    const v6 = (t) => { if (!/^[0-9a-f:.]+$/i.test(t) || !t.includes(':')) return false; try { return !!new URL(`http://[${t}]/`); } catch (e) { return false; } };
+    const range = v.split('-');
+    if (range.length === 2) return range.every(v4) || range.every(v6);
+    const m = v.match(/^([^/]+)(?:\/(\d{1,3}))?$/);
+    return !!m && ((v4(m[1]) && Number(m[2] || 0) <= 32) || (v6(m[1]) && Number(m[2] || 0) <= 128));
+  }
+  // Private ranges show up as regions too, written like 10.0.0.0-10.255.255.255. A rule takes those as addresses.
+  const isRegion = (v) => /^[A-Z]{2}$/.test(v) || isAddress(v);
+  // These are the log's words for traffic it couldn't identify, or that never got that far.
+  const isRuleApp = (v) => POLICY_NAME.test(v) && !/^(any|incomplete|insufficient-data|not-applicable|unknown-.*)$/i.test(v);
+  // A backslash at the end would escape the closing quote.
+  const isUser = (v) => /^[\p{L}\p{N}_][\p{L}\p{N}_ .@\\$&+=,/-]*$/u.test(v) && !/\\$/.test(v) && !/^any$/i.test(v);
+  const POLICY_OK = { src: isAddress, dst: isAddress, srcRegion: isRegion, dstRegion: isRegion, user: isUser, app: isRuleApp };
+
+  // Go by the field name, then by the English title.
+  function policyKind(name, title) {
+    const n = String(name).toLowerCase().replace(/[^a-z0-9]/g, ''), t = String(title || '');
+    const side = /^(src|source)/.test(n) ? 'src' : /^(dst|dest|destination)/.test(n) ? 'dst' : '';
+    if (side && /(loc|location|region|country|cc)$/.test(n)) return side + 'Region';
+    if (/^(src|source)?user(name)?$/.test(n)) return 'user';
+    if (/^(src|source|dst|dest|destination)(ip|addr|address)?$/.test(n)) return side;
+    if (/^app(lication)?(name)?$/.test(n)) return 'app';
+    if (/^rule(name)?$/.test(n)) return 'rule';
+    const m = t.match(/^(source|destination) (ip|address|region|country)/i);
+    if (m) return (/^s/i.test(m[1]) ? 'src' : 'dst') + (/^(region|country)/i.test(m[2]) ? 'Region' : '');
+    return /^(source )?user( activity)?$/i.test(t) ? 'user' : /^application( usage)?$/i.test(t) ? 'app' : /^rule( usage)?$/i.test(t) ? 'rule' : '';
+  }
+
+  // A copy of what the ACC shows right now, so a refresh behind the dialog can't change the rule.
+  function policySeed() {
+    const seed = { tab: acc.tab || '', range: acc.range, filters: acc.filters.map((f) => Object.assign({ kind: policyKind(f.key, f.display) }, f)), rows: { rule: [] }, cards: [] };
+    Object.keys(POLICY_OK).forEach((k) => { seed.rows[k] = []; });
+    const add = (kind, value, note) => { if (value && !seed.rows[kind].some((r) => r.value === value)) seed.rows[kind].push({ value, note: note || '' }); };
+    seed.filters.forEach((f) => { if (f.kind === 'app' && !f.negate) add('app', f.value, 'ACC filter'); });
+    [...acc.cards.values()].forEach((c) => {
+      seed.cards.push({ title: c.title, name: c.name, fields: c.fields, rows: c.rows });
+      const kind = policyKind(c.name, c.title), key = metricOf(c);
+      if (!kind) return;
+      c.rows.filter((r) => !isOthers(r, c)).forEach((r) => {
+        const name = r.cells[c.name] || '', label = r.host && r.host !== r.value ? r.host : name !== r.value ? name : '';
+        add(kind, r.value, [label, key && accFmt(key)(toNum(r.cells[key]))].filter(Boolean).join(', '));
+      });
+    });
+    return seed;
+  }
+
+  // f: { name, from, to, srcMode, dstMode, picks, service, action, profile, place, disabled, seed, date }
+  // A mode is 'any' or the kind to use. picks holds the ticked values for each kind. While there are errors there
+  // is no text, so half a rule can't be copied.
+  function policyCommands(f) {
+    const errors = [], warnings = [], show = (v) => JSON.stringify(String(v).slice(0, 80));
+    const q = (v) => `"${v}"`, bare = (v) => (/^[\w.:/-]+$/.test(v) ? v : q(v));
+    const list = (v) => (v.length > 1 ? `[ ${v.join(' ')} ]` : v[0]);
+    const name = f.name.trim(), profile = f.profile.trim();
+    if (!POLICY_NAME.test(name)) errors.push('The rule name needs 1 to 63 letters, numbers, spaces, dots, dashes or underscores, starting with a letter or number.');
+    const zones = (v, label) => {
+      const z = [...new Set(v.split(',').map((x) => x.trim()).filter(Boolean))];
+      if (!z.length) errors.push(`Enter the ${label} zone, or any.`);
+      z.filter((x) => !POLICY_NAME.test(x)).forEach((x) => errors.push(`${show(x)} is not a zone name sonap can use.`));
+      if (z.some((x) => /^any$/i.test(x))) { if (z.length > 1) errors.push(`The ${label} zone is any or a list of names, not both.`); return 'any'; }
+      return list(z.map(q));
+    };
+    const members = (kind) => {
+      const all = f.picks[kind] || [], good = all.filter(POLICY_OK[kind]), bad = all.filter((v) => !POLICY_OK[kind](v));
+      if (bad.length) warnings.push(`Left out, because a rule can't use them or they have unsafe characters: ${bad.map(show).join(', ')}.`);
+      return good;
+    };
+    const side = (mode, label) => {
+      if (mode === 'any') return 'any';
+      const m = members(mode);
+      // Never fall back to any here. That would open the rule up.
+      if (!m.length) { errors.push(`Tick at least one usable ${label}, or set it to any.`); return ''; }
+      return list(m.map(bare));
+    };
+    const from = zones(f.from, 'from'), to = zones(f.to, 'to');
+    const source = side(f.srcMode, 'source'), dest = side(f.dstMode, 'destination');
+    const users = members('user'), apps = members('app');
+    if ((f.picks.user || []).length && !users.length) errors.push('None of the ticked users can be used. Untick them to match any user.');
+    if (!apps.length) errors.push('Tick at least one usable application.');
+    if (profile && !POLICY_NAME.test(profile)) errors.push('That profile group name has characters sonap can\'t use.');
+    if (f.place && f.place !== 'top' && !POLICY_NAME.test(f.place.before)) errors.push('The rule to place this before has a name sonap can\'t use.');
+    if (f.place && f.place !== 'top' && f.place.before === name) errors.push('The new rule has the same name as the rule it goes before.');
+
+    const wide = [], lost = [];
+    f.seed.filters.forEach((x) => {
+      const label = `${x.negate ? 'not ' : ''}${x.display} ${x.label || x.value}`;
+      if (x.negate || !['src', 'srcRegion', 'dst', 'dstRegion', 'user', 'app'].includes(x.kind)) lost.push(label);
+      else if ((/^src/.test(x.kind) && f.srcMode === 'any') || (/^dst/.test(x.kind) && f.dstMode === 'any') || (x.kind === 'user' && !users.length)) wide.push(label);
+    });
+    if (lost.length) warnings.push(`ACC filters that are not in the rule: ${lost.join(', ')}.`);
+    if (wide.length) warnings.push(`The rule is wider than the ACC filter, because that field is set to any: ${wide.join(', ')}.`);
+    if (errors.length) return { text: '', errors, warnings };
+
+    const rule = `rulebase security rules ${q(name)}`;
+    const range = String(f.seed.range || '').replace(/[^a-z0-9-]/gi, '') || 'unknown time range';
+    const lines = [`disabled ${f.disabled ? 'yes' : 'no'}`, `from ${from}`, `to ${to}`, `source ${source}`, `source-user ${users.length ? list(users.map(q)) : 'any'}`,
+      `destination ${dest}`, `application ${list(apps.map(bare))}`, `service ${f.service === 'any' ? 'any' : 'application-default'}`, 'category any',
+      `action ${f.action === 'deny' ? 'deny' : 'allow'}`, 'log-end yes'];
+    if (profile) lines.push(`profile-setting group ${q(profile)}`);
+    lines.push(`description ${q(`From ACC, ${range}, ${f.date}`)}`);
+    const out = lines.map((l) => `set ${rule} ${l}`);
+    if (f.place) out.push(`move ${rule} ${f.place === 'top' ? 'top' : `before ${q(f.place.before)}`}`);
+    return { text: out.join('\n') + '\n', errors, warnings };
+  }
+
+  function policyCsv(seed) {
+    // A spreadsheet runs cells that start with these as formulas.
+    const cell = (v) => { const t = String(v === undefined ? '' : v); return `"${(/^[=+\-@\t\r]/.test(t) ? "'" + t : t).replace(/"/g, '""')}"`; };
+    const nums = ['bytes', 'sessions', 'nthreats', 'nurlcount', 'ncontent', 'count', 'repeatcnt'].filter((k) => seed.cards.some((c) => c.fields.includes(k)));
+    const rows = [['card', 'value', 'name', ...nums], ['ACC tab', seed.tab], ['Time range', seed.range]];
+    seed.filters.forEach((f) => rows.push([f.negate ? 'Filter (exclude)' : 'Filter', f.value, f.display]));
+    seed.cards.forEach((c) => c.rows.forEach((r) => rows.push([c.title, r.value, r.host || r.cells[c.name], ...nums.map((k) => r.cells[k])])));
+    return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  }
+
+  function saveFile(name, type, text) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = mk('a');
+    a.href = url; a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  let policyKeys = null;
+  function closePolicy() {
+    const e = document.getElementById('z16-policy');
+    if (policyKeys) { document.removeEventListener('keydown', policyKeys, true); policyKeys = null; }
+    if (!e) return;
+    e.remove();
+    const b = document.querySelector('#z16-board [data-key=policy]'); // the board may have been redrawn since
+    if (b) b.focus({ preventScroll: true });
+  }
+  function openPolicy() {
+    closePolicy();
+    hideTip();
+    const seed = policySeed(), now = new Date(), two = (n) => String(n).padStart(2, '0');
+    const day = [now.getFullYear(), two(now.getMonth() + 1), two(now.getDate())];
+    const apps = seed.filters.filter((f) => f.kind === 'app' && !f.negate).map((f) => f.value);
+    const slug = (apps[0] || 'policy').replace(/[^\w.-]+/g, '-').slice(0, 50);
+    const form = {
+      name: `acc-${slug}-${day.join('')}`, from: '', to: '', srcMode: 'src', dstMode: 'any', service: 'application-default', action: 'allow',
+      profile: '', place: '', disabled: true, seed, date: day.join('-'), picks: { src: seed.rows.src.map((r) => r.value), app: apps }
+    };
+    let result = null;
+
+    const wrap = mk('div', 'z16-bd'), box = mk('div', 'z16-pol');
+    wrap.id = 'z16-policy';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', 'Build policy');
+    const fields = mk('div', 'z16-pol-fields'), preview = mk('textarea'), notes = mk('div', 'z16-pol-notes'), status = mk('span', 'z16-card-note');
+    preview.readOnly = true;
+    preview.rows = 9;
+    preview.wrap = 'off';
+    preview.setAttribute('aria-label', 'Commands');
+    notes.setAttribute('role', 'status');
+    status.setAttribute('role', 'status');
+
+    const update = () => {
+      result = policyCommands(form);
+      preview.value = result.text;
+      preview.placeholder = result.errors.length ? 'The commands show up here once the form is complete.' : '';
+      notes.textContent = '';
+      result.errors.forEach((t) => notes.appendChild(mk('div', 'z16-mark', t)));
+      result.warnings.forEach((t) => notes.appendChild(mk('div', '', t)));
+      copy.disabled = txt.disabled = !result.text;
+      status.textContent = '';
+    };
+    let into = fields; // where the next field goes
+    const field = (label, el) => { const l = mk('label', 'z16-pol-field'); l.append(mk('span', '', label), el); into.appendChild(l); return el; };
+    const input = (label, key, hint) => {
+      const i = field(label, mk('input'));
+      i.type = 'text'; i.value = form[key]; i.placeholder = hint || ''; i.autocomplete = 'off'; i.spellcheck = false;
+      onReal(i, 'input', () => { form[key] = i.value; update(); });
+      return i;
+    };
+    const select = (label, options, value, fn) => {
+      const s = field(label, mk('select'));
+      options.forEach(([v, t]) => { const o = mk('option', '', t); o.value = v; s.appendChild(o); });
+      s.value = value;
+      onReal(s, 'change', () => { fn(s.value); update(); });
+    };
+    const picks = (label) => {
+      const el = mk('div', 'z16-pol-picks');
+      el.setAttribute('role', 'group');
+      el.setAttribute('aria-label', label);
+      into.appendChild(el);
+      return (kind) => {
+        el.textContent = '';
+        el.style.display = kind === 'any' ? 'none' : '';
+        if (kind === 'any') return;
+        const rows = seed.rows[kind], on = form.picks[kind] = form.picks[kind] || [];
+        if (!rows.length) el.appendChild(mk('span', 'z16-card-note', 'The ACC shows none on this tab.'));
+        rows.forEach((r) => {
+          const l = mk('label'), c = mk('input');
+          c.type = 'checkbox'; c.checked = on.includes(r.value);
+          onReal(c, 'change', () => {
+            const i = on.indexOf(r.value);
+            if (c.checked && i < 0) on.push(r.value); else if (!c.checked && i >= 0) on.splice(i, 1);
+            update();
+          });
+          l.append(c, mk('span', '', r.value));
+          if (r.note) l.appendChild(mk('small', '', r.note));
+          el.appendChild(l);
+        });
+      };
+    };
+    const ends = (label, key, kind) => {
+      let draw = null;
+      select(label, [['any', 'Any'], [kind, 'Addresses seen'], [kind + 'Region', 'Regions seen']], form[key], (v) => { form[key] = v; draw(v); });
+      draw = picks(label);
+      draw(form[key]);
+    };
+
+    const name = input('Rule name', 'name');
+    name.maxLength = 63;
+    name.parentElement.classList.add('z16-pol-wide');
+    // Where it comes from on the left, where it goes on the right.
+    into = fields.appendChild(mk('div', 'z16-pol-side'));
+    const first = input('From zone', 'from', 'trust, or any');
+    ends('Source', 'srcMode', 'src');
+    into = fields.appendChild(mk('div', 'z16-pol-side'));
+    input('To zone', 'to', 'untrust, or any');
+    ends('Destination', 'dstMode', 'dst');
+    into = fields;
+    fields.appendChild(mk('div', 'z16-pol-label', 'Applications'));
+    picks('Applications')('app');
+    fields.appendChild(mk('div', 'z16-pol-label', 'Users (none ticked means any)'));
+    picks('Users')('user');
+    select('Service', [['application-default', 'application-default'], ['any', 'any']], form.service, (v) => { form.service = v; });
+    select('Action', [['allow', 'Allow'], ['deny', 'Deny']], form.action, (v) => { form.action = v; });
+    input('Profile group', 'profile', 'optional');
+    // Nothing can go before the two built-in defaults.
+    const rules = seed.rows.rule.map((r) => r.value).filter((v) => POLICY_NAME.test(v) && !/^(intra|inter)zone-default$/i.test(v));
+    select('Position', [['', 'Bottom'], ['top', 'Top'], ...rules.map((v, i) => [`r${i}`, `Before ${v}`])], '', (v) => { form.place = /^r\d/.test(v) ? { before: rules[Number(v.slice(1))] } : v; });
+    const off = field('Create disabled', mk('input'));
+    off.type = 'checkbox'; off.checked = true;
+    onReal(off, 'change', () => { form.disabled = off.checked; update(); });
+
+    const button = (label, fn) => { const b = mk('button', 'z16-solo', label); b.type = 'button'; onReal(b, 'click', fn); return b; };
+    const copy = button('Copy', async () => {
+      try { await navigator.clipboard.writeText(result.text); status.textContent = 'Copied. Paste it in configure mode.'; }
+      catch (e) { preview.focus(); preview.select(); status.textContent = 'The browser blocked clipboard access. Copy the selected text.'; }
+    });
+    const file = () => (POLICY_NAME.test(form.name.trim()) ? form.name.trim().replace(/[ .]+/g, '-') : 'acc-policy');
+    const txt = button('Download .txt', () => saveFile(`${file()}.txt`, 'text/plain', result.text));
+    const csv = button('Download data (.csv)', () => saveFile(`${file()}-data.csv`, 'text/csv', policyCsv(seed)));
+    const bar = mk('div', 'z16-bd-bar'), head = mk('div', 'z16-card-head');
+    bar.append(copy, txt, csv, button('Close', closePolicy), status);
+    head.append(mk('b', '', 'Build policy'), mk('span', 'z16-card-note', [seed.tab, seed.range].filter(Boolean).join(', ')));
+    box.append(head, fields, preview, notes, bar);
+    wrap.appendChild(box);
+    ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown', 'keyup', 'keypress', 'wheel']
+      .forEach((ev) => wrap.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
+    // On the document, so Esc and Tab still work if the page takes the focus away.
+    policyKeys = (e) => {
+      if (!e.isTrusted) return;
+      const panel = document.getElementById('z16-dm-panel');
+      if (panel && panel.contains(e.target)) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePolicy(); return; }
+      if (e.key !== 'Tab') return;
+      const all = [...box.querySelectorAll('input, select, textarea, button')].filter((x) => !x.disabled && x.offsetParent);
+      const i = all.indexOf(document.activeElement), to = e.shiftKey ? (i === 0 || i < 0 ? all.length - 1 : -1) : (i === all.length - 1 || i < 0 ? 0 : -1);
+      if (to >= 0) { e.preventDefault(); all[to].focus(); }
+    };
+    document.addEventListener('keydown', policyKeys, true);
+    document.body.appendChild(wrap);
+    update();
+    first.focus();
+  }
+
   // Where the board may go: the card area, cut to what its scroll boxes show, and never over the footer.
   function boardRect() {
     const area = document.querySelector('[data-z16-acc]');
@@ -2301,6 +2603,13 @@
     logs.dataset.key = 'logs';
     onReal(logs, 'click', openLogs);
     bar.appendChild(logs);
+    const policy = mk('button', 'z16-solo', 'Build policy');
+    policy.type = 'button';
+    policy.dataset.key = 'policy';
+    policy.disabled = waiting || !cards.length;
+    policy.title = 'Turns what is shown here into set commands to copy. Changes nothing on the firewall.';
+    onReal(policy, 'click', () => guardAcc(openPolicy));
+    bar.appendChild(policy);
     b.appendChild(bar);
     if (acc.note) { const n = mk('div', 'z16-bd-line z16-mark', acc.note); n.setAttribute('role', 'status'); b.appendChild(n); }
     if (dnsHits) {
@@ -2375,7 +2684,7 @@
     chartStatus();
   }
   function guardAcc(fn) { try { fn(); return true; } catch (e) { accFailed((e && e.message) || e); return false; } }
-  const onAccHash = () => { if (acc.on && !/^#?acc(::|$)/i.test(location.hash)) dropBoard(); };
+  const onAccHash = () => { if (acc.on && !/^#?acc(::|$)/i.test(location.hash)) { closePolicy(); dropBoard(); } };
   const onAccResize = () => { if (acc.on && document.getElementById('z16-accsw')) guardAcc(drawBoard); };
   function startBoard() {
     if (acc.on) return;
@@ -2389,6 +2698,7 @@
     acc.on = false; acc.misses = 0;
     window.removeEventListener('hashchange', onAccHash);
     window.removeEventListener('resize', onAccResize);
+    closePolicy();
     dropBoard();
     syncBridge();
   }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Build policy, on the ACC Charts page: turns the filtered ACC into `set` commands for a security rule, to copy or download. Single-vsys firewalls only. It changes nothing on the firewall itself.
+- The same dialog can save what the ACC showed as a CSV file.
+
 ## 1.2.1
 
 - Fixed: rows in the Charts section could break onto two lines. This happened when an older copy of sonap ran on the same page and replaced the newer copy's styles.
