@@ -108,6 +108,7 @@ Filter the ACC to an app, then click **Build policy** next to **View logs**. It 
 
 - Type the zones in. The ACC cards don't show them.
 - Source starts as the addresses seen, and destination as any, so the App-ID does the restricting. You can switch either to addresses, regions or any.
+- The apps in your ACC filter are ticked. Tick **Any** instead to match every application.
 - The rule starts out disabled, and goes to the bottom unless you pick a position.
 - The ACC only shows the top rows, so a list can be incomplete. The dialog doesn't point this out. It does say which ACC filters didn't fit in the rule.
 - If the rule name is already taken, the commands add to that rule. sonap can't check, so pick a new name.

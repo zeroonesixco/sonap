@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Build policy: Applications has an Any choice next to the apps the ACC shows.
+
 ## 1.3.0
 
 - Build policy, on the ACC Charts page: turns the filtered ACC into `set` commands for a security rule, to copy or download. Single-vsys firewalls only. It changes nothing on the firewall itself.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sonap
 // @namespace    https://zeroonesix.co
-// @version      1.3.0
+// @version      1.3.1
 // @description  Dark mode and custom login screens for the PAN-OS web UI. Unofficial.
 // @author       Zero One Six
 // @license      MIT
@@ -1654,6 +1654,7 @@
     .z16-pol-side .z16-pol-picks { grid-template-columns:minmax(0,1fr); }
     .z16-pol-picks label { display:flex; align-items:center; gap:6px; min-width:0; }
     .z16-pol-picks label > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .z16-pol-picks label:has(input:disabled) { opacity:.45; }
     .z16-pol-picks small { color:#56606c; font-size:11px; }
     .z16-pol-notes { margin:0 4px 10px; color:#3d4752; }
     .z16-pol-notes div { margin-bottom:3px; }
@@ -2276,7 +2277,7 @@
     return seed;
   }
 
-  // f: { name, from, to, srcMode, dstMode, picks, service, action, profile, place, disabled, seed, date }
+  // f: { name, from, to, srcMode, dstMode, anyApp, picks, service, action, profile, place, disabled, seed, date }
   // A mode is 'any' or the kind to use. picks holds the ticked values for each kind. While there are errors there
   // is no text, so half a rule can't be copied.
   function policyCommands(f) {
@@ -2306,9 +2307,9 @@
     };
     const from = zones(f.from, 'from'), to = zones(f.to, 'to');
     const source = side(f.srcMode, 'source'), dest = side(f.dstMode, 'destination');
-    const users = members('user'), apps = members('app');
+    const users = members('user'), apps = f.anyApp ? ['any'] : members('app');
     if ((f.picks.user || []).length && !users.length) errors.push('None of the ticked users can be used. Untick them to match any user.');
-    if (!apps.length) errors.push('Tick at least one usable application.');
+    if (!apps.length) errors.push('Tick at least one usable application, or Any.');
     if (profile && !POLICY_NAME.test(profile)) errors.push('That profile group name has characters sonap can\'t use.');
     if (f.place && f.place !== 'top' && !POLICY_NAME.test(f.place.before)) errors.push('The rule to place this before has a name sonap can\'t use.');
     if (f.place && f.place !== 'top' && f.place.before === name) errors.push('The new rule has the same name as the rule it goes before.');
@@ -2317,7 +2318,7 @@
     f.seed.filters.forEach((x) => {
       const label = `${x.negate ? 'not ' : ''}${x.display} ${x.label || x.value}`;
       if (x.negate || !['src', 'srcRegion', 'dst', 'dstRegion', 'user', 'app'].includes(x.kind)) lost.push(label);
-      else if ((/^src/.test(x.kind) && f.srcMode === 'any') || (/^dst/.test(x.kind) && f.dstMode === 'any') || (x.kind === 'user' && !users.length)) wide.push(label);
+      else if ((/^src/.test(x.kind) && f.srcMode === 'any') || (/^dst/.test(x.kind) && f.dstMode === 'any') || (x.kind === 'user' && !users.length) || (x.kind === 'app' && f.anyApp)) wide.push(label);
     });
     if (lost.length) warnings.push(`ACC filters that are not in the rule: ${lost.join(', ')}.`);
     if (wide.length) warnings.push(`The rule is wider than the ACC filter, because that field is set to any: ${wide.join(', ')}.`);
@@ -2370,7 +2371,7 @@
     const apps = seed.filters.filter((f) => f.kind === 'app' && !f.negate).map((f) => f.value);
     const slug = (apps[0] || 'policy').replace(/[^\w.-]+/g, '-').slice(0, 50);
     const form = {
-      name: `acc-${slug}-${day.join('')}`, from: '', to: '', srcMode: 'src', dstMode: 'any', service: 'application-default', action: 'allow',
+      name: `acc-${slug}-${day.join('')}`, from: '', to: '', srcMode: 'src', dstMode: 'any', anyApp: false, service: 'application-default', action: 'allow',
       profile: '', place: '', disabled: true, seed, date: day.join('-'), picks: { src: seed.rows.src.map((r) => r.value), app: apps }
     };
     let result = null;
@@ -2422,10 +2423,20 @@
         el.style.display = kind === 'any' ? 'none' : '';
         if (kind === 'any') return;
         const rows = seed.rows[kind], on = form.picks[kind] = form.picks[kind] || [];
+        const boxes = [];
+        if (kind === 'app') {
+          // The other ticks are only greyed out, so they are still there when Any comes off again.
+          const l = mk('label'), c = mk('input');
+          c.type = 'checkbox'; c.checked = form.anyApp;
+          onReal(c, 'change', () => { form.anyApp = c.checked; boxes.forEach((b) => { b.disabled = c.checked; }); update(); });
+          l.append(c, mk('span', '', 'Any'), mk('small', '', 'every application'));
+          el.appendChild(l);
+        }
         if (!rows.length) el.appendChild(mk('span', 'z16-card-note', 'The ACC shows none on this tab.'));
         rows.forEach((r) => {
           const l = mk('label'), c = mk('input');
-          c.type = 'checkbox'; c.checked = on.includes(r.value);
+          c.type = 'checkbox'; c.checked = on.includes(r.value); c.disabled = kind === 'app' && form.anyApp;
+          boxes.push(c);
           onReal(c, 'change', () => {
             const i = on.indexOf(r.value);
             if (c.checked && i < 0) on.push(r.value); else if (!c.checked && i >= 0) on.splice(i, 1);
