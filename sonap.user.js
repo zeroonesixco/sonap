@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sonap
 // @namespace    https://zeroonesix.co
-// @version      1.3.1
+// @version      1.4.0
 // @description  Dark mode and custom login screens for the PAN-OS web UI. Unofficial.
 // @author       Zero One Six
 // @license      MIT
@@ -53,7 +53,7 @@
     dr:      { label: 'DR',          color: '#8b6cff' }
   };
   const DEFAULTS = {
-    global: { mode: 'auto', intensity: 0.92, symbols: true, stripe: true, keys: false, charts: false, board: false },
+    global: { mode: 'auto', intensity: 0.92, symbols: true, stripe: true, keys: false, charts: false, board: false, accMenu: true },
     theme: Object.assign({ preset: 'midnight' }, PRESETS.midnight),
     hosts: {},
     // Custom logo lives outside the theme so switching presets doesnt wipe it.
@@ -124,7 +124,7 @@
 
   function cleanGlobal(v) {
     const d = DEFAULTS.global, g = Object.assign({}, d, v);
-    return { mode: oneOf(g.mode, ['auto', 'dark', 'light'], d.mode), intensity: clamp(g.intensity, 0.8, 1, d.intensity), symbols: !!g.symbols, stripe: !!g.stripe, keys: !!g.keys, charts: !!g.charts, board: !!g.board };
+    return { mode: oneOf(g.mode, ['auto', 'dark', 'light'], d.mode), intensity: clamp(g.intensity, 0.8, 1, d.intensity), symbols: !!g.symbols, stripe: !!g.stripe, keys: !!g.keys, charts: !!g.charts, board: !!g.board, accMenu: !!g.accMenu };
   }
   function cleanTheme(v) {
     const d = DEFAULTS.theme, t = Object.assign({}, d, v);
@@ -784,7 +784,7 @@
     const setv = (id, v) => { const e = $(id); if (e) { if (e.type === 'checkbox') e.checked = !!v; else e.value = v; } };
     setv('z16-name', h.name); setv('z16-env', h.env); setv('z16-envc', envColor(h) || '#888888'); setv('z16-ribbon-cb', h.ribbon);
     setv('z16-mode', g.mode); setv('z16-int', g.intensity); setv('z16-sym', g.symbols); setv('z16-stripe-cb', g.stripe); setv('z16-keys-cb', g.keys);
-    setv('z16-charts-cb', g.charts); setv('z16-board-cb', g.board); setv('z16-tapzone', h.tapZone);
+    setv('z16-charts-cb', g.charts); setv('z16-board-cb', g.board); setv('z16-accmenu-cb', g.accMenu); setv('z16-tapzone', h.tapZone);
     setv('z16-preset', PRESETS[t.preset] ? t.preset : 'custom');
     if (t.preset !== 'classic') {
       setv('z16-bg', t.bg); setv('z16-bg2', t.bg2 || t.bg); setv('z16-solid', !t.bg2);
@@ -911,6 +911,10 @@
         ${opt('z16-board-cb', 'ACC Charts', 'One page with every card on the ACC tab. Click a row to add an ACC filter, and again to remove it.', '<input type="checkbox" id="z16-board-cb">')}
         ${opt('z16-tapzone', 'Tap zone', 'Optional, for this firewall. If a tap zone logs sessions twice, enter its name to leave it out of the log search from the dashboard charts. The chart totals still include the tap traffic.', '<input type="text" id="z16-tapzone" maxlength="63" placeholder="none">')}
         <div class="z16-hint err" id="z16-chartstatus" role="status"></div>
+      `) +
+      sec('rules', 'Policies', `
+        ${opt('z16-accmenu-cb', 'View in ACC', 'Adds View in ACC to the dropdown on a source, destination or application in the Security rules. It opens the ACC filtered to that object, in place of any filters already there.', '<input type="checkbox" id="z16-accmenu-cb">')}
+        <div class="z16-hint err" id="z16-menustatus" role="status"></div>
       `);
 
     panel.innerHTML = `
@@ -1093,6 +1097,7 @@
     on('z16-keys-cb', 'change', (e) => { cfg.global.keys = e.target.checked; save(); });
     on('z16-charts-cb', 'change', (e) => { cfg.global.charts = e.target.checked; save(); applyCharts(); });
     on('z16-board-cb', 'change', (e) => { cfg.global.board = e.target.checked; save(); applyCharts(); });
+    on('z16-accmenu-cb', 'change', (e) => { cfg.global.accMenu = e.target.checked; save(); applyCharts(); });
     on('z16-tapzone', 'input', (e) => { setHost('tapZone', e.target.value.trim()); chartStatus(); });
 
     syncInputs();
@@ -1153,8 +1158,9 @@
   //  Page bridge
   // ==================================================================
   // sonap runs apart from the page's own JavaScript, so it can't see ExtJS. This one function is copied into
-  // the page to read chart data and to run log searches through the stock search box. It can't use anything
-  // else in this file, and it is never handed your settings. It only goes in once a chart setting is on.
+  // the page to read chart data, to run log searches through the stock search box and to add View in ACC to the
+  // rule dropdowns. It can't use anything else in this file, and it is never handed your settings. It only goes
+  // in while a chart setting or View in ACC is on.
   // Messages go both ways as JSON strings on DOM events.
   function pageBridge(chan) {
     'use strict';
@@ -1460,6 +1466,7 @@
     };
     const jump = (m) => {
       if (endJob) endJob();
+      if (endView) endView();
       logIds.clear();
       const type = String(m.type), query = String(m.query), match = m.match || {};
       const vsys = (location.hash.match(/^#[\w-]+::([^:]+)/) || [])[1] || 'vsys1';
@@ -1515,6 +1522,183 @@
       location.hash = `#monitor::${vsys}::monitor/logs/${type}`;
     };
 
+    // --- View in ACC, on the rule dropdowns ---
+    // PAN-OS makes one menu per column the first time it is needed and shares it between every value in that column.
+    const RULE_COLS = {
+      7: { key: 'src', display: 'Source Address', field: /source|src/i },
+      14: { key: 'dst', display: 'Destination Address', field: /dest|dst/i },
+      16: { key: 'app', display: 'Application', field: /app/i }
+    };
+    const menus = new Map(); // menu -> { colId, item, sep, pick, off }
+    let menuOn = false, hovered = {}, endView = null;
+    const onRules = () => /policies\/security-rulebase/i.test(location.hash);
+    const onHover = (e) => {
+      const td = e.target.closest && e.target.closest('td[class*="x-grid3-td-"]');
+      const id = td && (td.className.match(/x-grid3-td-(\S+)/) || [])[1];
+      if (!id || !Object.prototype.hasOwnProperty.call(RULE_COLS, id)) return;
+      const wrap = e.target.closest('.x-draggable');
+      let em = e.target.closest('em.x-hyperlink') || (wrap && td.contains(wrap) && wrap.querySelector('em.x-hyperlink'));
+      if (!em) {
+        // Between values. Keep the last one from this cell, but never one from another rule.
+        if (hovered[id] && hovered[id].td === td) return;
+        const all = td.querySelectorAll('em.x-hyperlink');
+        if (all.length === 1) em = all[0];
+      }
+      const box = em && (em.closest('.x-draggable') || em);
+      const icon = box ? [box, ...box.querySelectorAll('*')].map((x) => `${x.getAttribute('class') || ''} ${x.getAttribute('src') || ''}`).join(' ') : '';
+      hovered[id] = { td, grid: td.closest('.x-grid3'), value: (em || td).textContent.trim(), exact: !!em, group: /group|filter/i.test(icon), object: /\baddresses\.png/i.test(icon) };
+    };
+    // Other rulebases number their columns differently, so this is for the Security rules only. Check what the column
+    // holds too, in case a PAN-OS version moves them.
+    const columnOk = (colId, pick) => {
+      if (!onRules()) return false;
+      let field = '';
+      try {
+        const grid = pick && pick.grid && comps().find((c) => typeof c.getColumnModel === 'function' && domOf(c) && domOf(c).contains(pick.grid));
+        const cm = grid && grid.getColumnModel();
+        const at = cm ? cm.getIndexById(String(colId)) : -1;
+        if (at >= 0) field = String(cm.getDataIndex(at) || '');
+      } catch (e) {}
+      if (!field) return true;
+      return RULE_COLS[colId].field.test(field) && !/transl|zone|user|hip|device|interface/i.test(field);
+    };
+    const isIp = (v) => {
+      const [ip, mask, more] = v.split('/');
+      if (more !== undefined || (mask !== undefined && !/^\d{1,3}$/.test(mask))) return false;
+      const four = /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && ip.split('.').every((n) => Number(n) < 256);
+      const six = /^[0-9a-f:.]+$/i.test(ip) && ip.split(':').length > 2;
+      return (four && Number(mask || 0) <= 32) || (six && Number(mask || 0) <= 128);
+    };
+    // Why a value can't be used, or '' if it can.
+    const whyNot = (colId, pick) => {
+      if (!pick || !pick.value) return 'Point at a value first';
+      if (/^any$/i.test(pick.value)) return 'Any matches everything, so there is nothing to filter on';
+      if (!pick.exact) return 'Point at a single value first';
+      if (RULE_COLS[colId].key === 'app') return pick.group ? 'The ACC filters on single applications, not groups or filters' : '';
+      // The ACC looks up address objects by name. Their icon is how PAN-OS tells them from groups, regions and lists.
+      return pick.object || isIp(pick.value) ? '' : 'Only IP addresses and address objects work, not groups, regions or lists';
+    };
+    const has = (menu, item) => !!item && listOf(menu.items).includes(item);
+    const addItem = (menu, st) => {
+      if (has(menu, st.item)) return;
+      if (has(menu, st.sep)) menu.remove(st.sep, true);
+      st.sep = [].concat(menu.add('-'))[0];
+      st.item = [].concat(menu.add({ text: 'View in ACC', handler: () => {
+        const pick = st.pick;
+        if (!menuOn || whyNot(st.colId, pick)) return;
+        try { viewInAcc(RULE_COLS[st.colId], pick.value); } catch (e) { if (endView) endView(); send({ op: 'view', state: 'timeout' }); }
+      } }))[0];
+      if (menu.doLayout) menu.doLayout();
+    };
+    const dress = (menu, st) => {
+      addItem(menu, st);
+      const ok = columnOk(st.colId, st.pick), why = whyNot(st.colId, st.pick);
+      st.item.setVisible(ok);
+      if (st.sep && st.sep.setVisible) st.sep.setVisible(ok);
+      st.item.setDisabled(!!why);
+      const dom = domOf(st.item);
+      if (dom) dom.title = why;
+    };
+    const guardMenu = (fn) => { try { fn(); } catch (e) { stopMenus(); send({ op: 'menu-fail', msg: String((e && e.message) || e) }); } };
+    const onNewComp = (i, c) => {
+      const id = c && (String(c.id).match(/^columnaction-(\d+)$/) || [])[1];
+      if (!id || !Object.prototype.hasOwnProperty.call(RULE_COLS, id) || menus.has(c)) return;
+      // The mouse can cross other values on its way to the menu, so the value is fixed when the menu opens.
+      const st = { colId: id, item: null, sep: null, pick: hovered[id] };
+      menus.set(c, st);
+      const before = () => { st.pick = hovered[id]; guardMenu(() => dress(c, st)); };
+      const show = () => guardMenu(() => dress(c, st));
+      const gone = () => { menus.delete(c); };
+      st.off = () => { c.un('beforeshow', before); c.un('show', show); c.un('destroy', gone); };
+      // A component registers before it has finished building itself, so wait for that.
+      setTimeout(() => {
+        if (!menuOn || menus.get(c) !== st || c.isDestroyed) return;
+        guardMenu(() => {
+          c.on('beforeshow', before); c.on('show', show); c.on('destroy', gone);
+          dress(c, st);
+          // It is usually open by now, and its shadow was drawn for the shorter menu.
+          const el = c.getEl && c.getEl();
+          if (el && el.sync && shown(domOf(c))) el.sync(true);
+        });
+      }, 0);
+    };
+    const startMenus = () => {
+      if (menuOn) return;
+      menuOn = true;
+      document.addEventListener('mouseover', onHover, true);
+      window.Ext.ComponentMgr.all.on('add', onNewComp);
+      comps().forEach((c) => onNewComp(0, c));
+    };
+    function stopMenus() {
+      if (endView) endView();
+      if (!menuOn) return;
+      menuOn = false;
+      document.removeEventListener('mouseover', onHover, true);
+      window.Ext.ComponentMgr.all.un('add', onNewComp);
+      menus.forEach((st, menu) => {
+        try {
+          st.off();
+          [st.item, st.sep].forEach((x) => { if (has(menu, x)) menu.remove(x, true); });
+          if (menu.doLayout) menu.doLayout();
+        } catch (e) {}
+      });
+      menus.clear();
+      hovered = {};
+    }
+    // The class can be missing until the ACC has loaded its code.
+    const accPanel = () => {
+      const list = comps();
+      try { return filterPanel(list); } catch (e) { return list.find((c) => c.xtype === 'acc-filterpanel' && shown(domOf(c))) || null; }
+    };
+    // Which cards are on the page, as one string, or '' while there are none.
+    const cardSig = (panel) => comps().filter((c) => typeof c.getStore === 'function' && typeof c.getView === 'function' && c !== panel
+      && shown(domOf(c)) && !domOf(panel).contains(domOf(c)) && !domOf(c).closest('.x-window, .x-menu, .x-layer, #headerPanel, #footerPanel')).map(objId).join();
+    const viewInAcc = (col, value) => {
+      if (endJob) endJob();
+      if (endView) endView();
+      const at = location.hash.match(/^#[\w-]+::([^:]*)/);
+      if (!at) { send({ op: 'view', state: 'timeout' }); return; }
+      const since = Date.now();
+      let panel = null, seenAt = 0, setAt = 0, tries = 0, cards = '', stillSince = 0;
+      const poll = setInterval(() => { try { step(); } catch (e) { finish('refused'); } }, 250);
+      const end = () => { clearInterval(poll); if (endView === end) endView = null; };
+      const finish = (state) => { end(); send({ op: 'view', state }); };
+      const isSet = () => activeFilters(panel).some((r) => (r.data.key || r.data.name) === col.key && !isNegated(r.data.negate));
+      const apply = () => {
+        // The second one is where the ACC's own cell filters get theirs.
+        const utils = window.Pan && window.Pan.acc2 && window.Pan.acc2.utils;
+        const def = filterDefs(panel)[col.key] || (utils && utils.getFilterOptionByKey && utils.getFilterOptionByKey(col.key)) || { key: col.key, display: col.display, logtype: 'trsum' };
+        // Clear without events, so the ACC runs one query for the new filter and none for the empty one.
+        if (panel.clearFilterNoEvt) panel.clearFilterNoEvt(); else panel.clearFilter();
+        addTo(panel, Object.assign({}, def, { key: col.key, value }));
+        tries++; setAt = Date.now();
+        if (!isSet()) { panel.clearFilter(); finish('refused'); }
+      };
+      const step = () => {
+        if (!onAcc()) return finish('done'); // the user went elsewhere
+        const now = accPanel();
+        if (!now || now !== panel) {
+          panel = now; seenAt = Date.now(); setAt = 0; cards = ''; stillSince = 0;
+          if (Date.now() - since > 30000) finish('timeout');
+          return;
+        }
+        // A filter added while the ACC is still building its cards can leave the page blank. Wait until the cards
+        // are there and have stopped changing, or for 15 seconds.
+        if (!setAt) {
+          const sig = cardSig(panel);
+          if (sig !== cards) { cards = sig; stillSince = Date.now(); }
+          if ((sig && Date.now() - stillSince > 1500) || Date.now() - seenAt > 15000) apply();
+          return;
+        }
+        // The ACC can still be loading and put its own filters back over ours, so watch it for a bit.
+        if (!isSet()) { if (tries < 2) apply(); else finish('refused'); return; }
+        if (Date.now() - setAt > 2000) finish('done');
+      };
+      endView = end;
+      send({ op: 'view', state: 'opening' });
+      location.hash = `#acc::${at[1]}`;
+    };
+
     document.addEventListener(chan + '-in', (e) => {
       let m;
       try { m = JSON.parse(e.detail); } catch (err) { return; }
@@ -1523,12 +1707,15 @@
         want = { charts: !!m.charts, acc: !!m.acc };
         if (!want.charts) untag('data-z16-host');
         if (!want.acc) untag('data-z16-acc', 'data-z16-tabs');
-        clearInterval(timer); timer = setInterval(tick, 1000); tick();
+        clearInterval(timer);
+        if (want.charts || want.acc) { timer = setInterval(tick, 1000); tick(); }
+        if (m.menu) guardMenu(startMenus); else stopMenus();
       } else if (m.op === 'acc-do') { try { accDo(m); } catch (err) { send({ op: 'acc-fail', msg: String((err && err.message) || err) }); } }
       else if (m.op === 'jump') { try { jump(m); } catch (err) { if (endJob) endJob(); send({ op: 'jump', state: 'timeout' }); } }
       else if (m.op === 'stop') {
         clearInterval(timer);
         if (endJob) endJob();
+        stopMenus();
         untag('data-z16-host', 'data-z16-acc', 'data-z16-tabs');
       }
     });
@@ -2717,7 +2904,33 @@
   // ==================================================================
   //  Turning the chart features on and off
   // ==================================================================
+  const ruleMenu = { on: false, error: '' };
+  function startMenu() {
+    if (ruleMenu.on) return;
+    ruleMenu.on = true;
+    syncBridge();
+  }
+  function stopMenu() {
+    if (!ruleMenu.on) return;
+    ruleMenu.on = false;
+    hideJump();
+    syncBridge();
+  }
+  function onView(m) {
+    if (m.state === 'opening') jumpNote('Opening the ACC...');
+    else if (m.state === 'timeout') jumpNote('The ACC filter panel did not show up, so no filter was added.', { close: true });
+    else if (m.state === 'refused') jumpNote('The ACC did not take that filter. Any filters it had before were cleared.', { close: true });
+    else if (m.state === 'done') hideJump();
+  }
   function onBridge(m) {
+    if (m.op === 'view') { if (ruleMenu.on) onView(m); return; }
+    if (m.op === 'menu-fail') {
+      if (!ruleMenu.on) return;
+      stopMenu();
+      ruleMenu.error = `View in ACC stopped (${String(m.msg).slice(0, 120)}).`;
+      chartStatus();
+      return;
+    }
     if (m.op === 'jump') { if (charts.on || acc.on) onJump(m); return; }
     if (charts.on && m.op === 'widgets' && Array.isArray(m.list)) {
       if (guardCharts(() => syncWidgets(m.list))) charts.fails = 0;
@@ -2730,9 +2943,9 @@
     else if (acc.on && m.op === 'acc-fail') accFailed(m.msg);
     else if (acc.on && m.op === 'acc-note') acc.note = 'PAN-OS did not take every filter back. Check the stock filter panel, excluded values most of all.';
   }
-  // Both features share the bridge and the stylesheet. The last one out turns off the light.
+  // These features share the bridge and the stylesheet. The last one out turns off the light.
   function syncBridge() {
-    if (!charts.on && !acc.on) {
+    if (!charts.on && !acc.on && !ruleMenu.on) {
       hideJump();
       if (bridge.ready) bridge.send({ op: 'stop' });
       const css = document.getElementById('z16-chart-css');
@@ -2742,12 +2955,14 @@
     putStyle('z16-chart-css', CHART_CSS);
     bridge.onmessage = onBridge;
     bridge.open((ok) => {
-      if (!charts.on && !acc.on) return;
-      if (ok) return bridge.send({ op: 'start', charts: charts.on, acc: acc.on });
+      if (!charts.on && !acc.on && !ruleMenu.on) return;
+      if (ok) return bridge.send({ op: 'start', charts: charts.on, acc: acc.on, menu: ruleMenu.on });
       const why = 'This page blocked the chart code (CSP), so the stock charts stay.';
-      if (charts.on) charts.error = why; else acc.error = why;
+      if (charts.on) charts.error = why; else if (acc.on) acc.error = why;
+      if (ruleMenu.on) ruleMenu.error = 'This page blocked the code that adds View in ACC (CSP).';
       stopCharts();
       stopBoard();
+      stopMenu();
       chartStatus();
     });
   }
@@ -2763,13 +2978,16 @@
     syncBridge();
   }
   function applyCharts() {
-    charts.error = ''; acc.error = '';
+    charts.error = ''; acc.error = ''; ruleMenu.error = '';
     const main = active && fpMain();
     if (cfg.global.charts && main) startCharts(); else stopCharts();
     if (cfg.global.board && main) startBoard(); else stopBoard();
+    if (cfg.global.accMenu && main) startMenu(); else stopMenu();
     chartStatus();
   }
   function chartStatus() {
+    const r = $('z16-menustatus');
+    if (r) { r.textContent = ruleMenu.error; r.style.display = ruleMenu.error ? '' : 'none'; }
     const s = $('z16-chartstatus');
     if (!s) return;
     const zone = hostCfg().tapZone;
@@ -2804,6 +3022,7 @@
     if (mine) { document.documentElement.removeAttribute('data-z16-on'); mine = false; }
     stopCharts();
     stopBoard();
+    stopMenu();
     ['z16-panos-dark', 'z16-ui', 'z16-dm-btn', 'z16-dm-panel', 'z16-ribbon', 'z16-stripe', 'z16-envtab', 'z16-docs', 'z16-keys']
       .forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
     document.documentElement.classList.remove('z16-dark');

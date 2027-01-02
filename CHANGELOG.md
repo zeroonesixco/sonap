@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- View in ACC: a new item in the dropdown on a source, destination or application in the Security rules. It opens the ACC filtered to that object, in place of any filters already there. On by default, with a switch under Policies in the panel.
+- It works on IP addresses, address objects and single applications. The item is grayed out on groups, regions, external lists and any.
+- Because this is on by default, sonap now adds its page code on every firewall's main UI. Turn off View in ACC and both chart settings to keep it out.
+
 ## 1.3.1
 
 - Build policy: Applications has an Any choice next to the apps the ACC shows.

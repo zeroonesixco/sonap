@@ -12,7 +12,7 @@ I am using Claude Code to build this with me because as I have exhausted what I 
 
 We kept getting blinded by the yellow Strata login screen, and the admin pages behind it dont have a dark mode at all. I wanted something fun that makes managing a firewall enjoyable without the eye strain, and that's also more accessible for people with visual impairments.
 
-So this is a userscript. One file, no build step, no dependencies. It changes how the web UI looks in your browser, with optional keys for getting around it and optional charts for the dashboard and the ACC, and nothing on the firewall itself.
+So this is a userscript. One file, no build step, no dependencies. It changes how the web UI looks in your browser, with optional keys for getting around it, optional charts for the dashboard and the ACC, and a shortcut from a rule to the ACC, and nothing on the firewall itself.
 
 ## Tested
 
@@ -116,6 +116,14 @@ Filter the ACC to an app, then click **Build policy** next to **View logs**. It 
 
 **Download data** saves the cards as a CSV. Both files can have internal addresses and usernames in them, so be careful where you put them.
 
+### View in ACC
+
+In the Security rules, the dropdown on a source, destination or application has a **View in ACC** item. It opens the ACC filtered to that one object, and replaces any filters the ACC already had.
+
+- It's on by default. The switch is under **Policies** in the panel.
+- It works on IP addresses, address objects and single applications. It's grayed out for any, groups, regions and external lists.
+- It waits for the ACC's cards to load before adding the filter, so it takes a few seconds.
+
 ### What's saved where
 
 Name, environment and tap zone are saved per firewall. The theme, logo and chart settings are shared by all of them.
@@ -144,6 +152,7 @@ Classic is the stock page. The last one is a custom theme, to show how far you c
 - Optional bar and scatter charts in place of the dashboard's application treemaps.
 - Optional one-page charts for the ACC, with click to filter and a jump to the logs.
 - Security rule commands built from what the ACC shows.
+- View in ACC on the objects in Security rules.
 - Theme export and import, under Share.
 
 ## Security and privacy
@@ -152,7 +161,7 @@ This runs inside firewall admin sessions, so you should be picky about it. It's 
 
 Settings live in your userscript manager's storage: theme, logo, the hostnames of firewalls you've opened, their names, environments and tap zones, which chart views you picked, and any site where you turned sonap off. If that storage isn't available it falls back to the site's `localStorage`. It doesn't read what you type into the login form, and there's no telemetry.
 
-The script runs apart from the page's own JavaScript. Dashboard Charts and ACC Charts need data that only the page can see, so turning either one on adds one small function to the page (`pageBridge` in the code). It reads the numbers the page already loaded. When you click, it uses the page's own controls: it types a search into a log's search box, adds or removes ACC filters, or puts a card's metric back after a filter changed it. PAN-OS then runs its usual queries. The function makes no API calls of its own and changes no configuration. It never gets your sonap settings, except that a tap zone name is part of the search you clicked. With both off, it's never added.
+The script runs apart from the page's own JavaScript. Dashboard Charts, ACC Charts and View in ACC need things only the page can reach, so while any of them is on, sonap adds one small function to the page (`pageBridge` in the code). View in ACC is on by default, so the function is there unless you turn it off. It reads the numbers the page already loaded, and adds the View in ACC item to the rule dropdowns. When you click, it uses the page's own controls: it types a search into a log's search box, adds or removes ACC filters, or puts a card's metric back after a filter changed it. PAN-OS then runs its usual queries. The function makes no API calls of its own and changes no configuration. It never gets your sonap settings, except that a tap zone name is part of the search you clicked. With all three off, it's never added.
 
 sonap itself only uses the network when you click "Fetch and save" for a logo URL. It downloads the image once and keeps a local copy, so the login page never loads it from the web. Upload a file instead and there's no request at all. Your userscript manager also checks this repo for updates.
 
